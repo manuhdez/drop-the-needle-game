@@ -1,0 +1,16 @@
+{
+  "header": "Guest setup",
+  "eyebrow": "01 / JOIN A GAME",
+  "title": "Find your room.",
+  "subtitle": "Use your host’s code to get into the same game.",
+  "roomCode": "Room code",
+  "roomCodeHint": "Enter the 5-character code.",
+  "nickname": "Your nickname",
+  "nicknameHint": "This is how other players will see you.",
+  "before": "BEFORE YOU JOIN",
+  "soundTitle": "Turn your sound on.",
+  "soundBody": "Every round starts with a short song clip.",
+  "joining": "Joining room…",
+  "join": "Join room",
+  "helper": "Get the room code from your host."
+}

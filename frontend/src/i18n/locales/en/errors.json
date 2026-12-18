@@ -1,0 +1,22 @@
+{
+  "active_cannot_challenge": "You can’t challenge your own pick.",
+  "already_challenged": "You already placed a challenge.",
+  "already_declined": "You already passed on this one.",
+  "deck_empty": "No songs left in the deck.",
+  "game_in_progress": "That game has already started.",
+  "host_only": "Only the host can do that.",
+  "invalid_gap": "Pick a valid gap in your timeline.",
+  "invalid_nickname": "Nicknames must be 2–16 characters.",
+  "invalid_phase": "That action isn’t available right now.",
+  "invalid_playlist": "Paste a public Spotify playlist link to continue.",
+  "nickname_taken": "That nickname is already taken in this room.",
+  "no_tokens": "You don’t have enough tokens.",
+  "not_active_player": "It is not your turn.",
+  "not_competing": "You are not playing in this game.",
+  "not_enough_players": "At least 2 competing players are needed.",
+  "player_not_found": "You are not part of this room.",
+  "room_full": "This room is full.",
+  "room_not_found": "That room code does not exist.",
+  "same_gap": "Pick a different gap from the one they chose.",
+  "request_failed": "Something went wrong. Please try again."
+}

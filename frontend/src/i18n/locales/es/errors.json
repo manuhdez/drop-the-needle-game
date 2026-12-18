@@ -1,0 +1,22 @@
+{
+  "active_cannot_challenge": "No puedes retar tu propia elección.",
+  "already_challenged": "Ya has puesto un reto.",
+  "already_declined": "Ya lo has dejado pasar.",
+  "deck_empty": "No quedan canciones en la baraja.",
+  "game_in_progress": "Esa partida ya ha empezado.",
+  "host_only": "Solo el anfitrión puede hacer eso.",
+  "invalid_gap": "Elige un hueco válido en tu cronología.",
+  "invalid_nickname": "El apodo debe tener entre 2 y 16 caracteres.",
+  "invalid_phase": "Esa acción no está disponible ahora mismo.",
+  "invalid_playlist": "Pega el enlace de una lista pública de Spotify para continuar.",
+  "nickname_taken": "Ese apodo ya está en uso en esta sala.",
+  "no_tokens": "No tienes suficientes fichas.",
+  "not_active_player": "No es tu turno.",
+  "not_competing": "No estás jugando en esta partida.",
+  "not_enough_players": "Hacen falta al menos 2 jugadores que compitan.",
+  "player_not_found": "No formas parte de esta sala.",
+  "room_full": "Esta sala está llena.",
+  "room_not_found": "Ese código de sala no existe.",
+  "same_gap": "Elige un hueco distinto del que eligieron.",
+  "request_failed": "Algo salió mal. Inténtalo de nuevo."
+}

@@ -1,0 +1,6 @@
+/design/*
+/**/node_modules/
+/backend/tmp/
+/**/dist/
+/frontend/.env.local
+/frontend/.env.*.local

@@ -1,0 +1,16 @@
+{
+  "header": "Acceso",
+  "eyebrow": "01 / ÚNETE A UNA PARTIDA",
+  "title": "Encuentra tu sala.",
+  "subtitle": "Usa el código de tu anfitrión para entrar en la misma partida.",
+  "roomCode": "Código de sala",
+  "roomCodeHint": "Introduce el código de 5 caracteres.",
+  "nickname": "Tu apodo",
+  "nicknameHint": "Así te verán los demás jugadores.",
+  "before": "ANTES DE ENTRAR",
+  "soundTitle": "Activa el sonido.",
+  "soundBody": "Cada ronda empieza con un clip corto de una canción.",
+  "joining": "Entrando en la sala…",
+  "join": "Entrar en la sala",
+  "helper": "Pide el código de sala a tu anfitrión."
+}
