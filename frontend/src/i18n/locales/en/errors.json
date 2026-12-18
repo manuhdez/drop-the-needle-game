@@ -37,5 +37,6 @@
   "sdk_unavailable": "The Spotify player did not load. Check your connection and reload.",
   "browser_unsupported": "This browser does not support Spotify playback. Use Chrome or Edge.",
   "internal_error": "Something went wrong. Please try again.",
-  "invalid_request": "Invalid request. Please check the form and try again."
+  "invalid_request": "Invalid request. Please check the form and try again.",
+  "forbidden_origin": "This request was blocked for security reasons."
 }

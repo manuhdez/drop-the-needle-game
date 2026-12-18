@@ -26,6 +26,16 @@ func NewServer(engine *game.Engine, spotifyService *spotify.Service) *Server {
 }
 
 func (s *Server) Register(e *echo.Echo) {
+	if s.spotify != nil {
+		cfg := s.spotify.Config()
+		e.Use(CORSMiddleware(cfg.WebOrigin))
+		// Cross-site cookies are only used for HTTPS deployments. Enforcing the
+		// origin guard in local HTTP development would block LAN clients that
+		// reach the Vite dev server by IP through the proxy.
+		if cfg.CookieSecure {
+			e.Use(OriginGuard(cfg.WebOrigin))
+		}
+	}
 	api := e.Group("/api")
 
 	api.GET("/health", func(c echo.Context) error {
@@ -79,7 +89,7 @@ func (s *Server) spotifyLogin(c echo.Context) error {
 		MaxAge:   600,
 		HttpOnly: true,
 		Secure:   s.spotify.Config().CookieSecure,
-		SameSite: stdhttp.SameSiteLaxMode,
+		SameSite: s.cookieSameSite(),
 	})
 	return c.Redirect(stdhttp.StatusFound, authURL)
 }
@@ -131,9 +141,19 @@ func (s *Server) spotifyCallback(c echo.Context) error {
 		MaxAge:   cfg.CookieMaxAge,
 		HttpOnly: true,
 		Secure:   cfg.CookieSecure,
-		SameSite: stdhttp.SameSiteLaxMode,
+		SameSite: s.cookieSameSite(),
 	})
 	return redirectWithQuery(c, cfg.WebOrigin+returnTo, "spotify", "connected")
+}
+
+// cookieSameSite uses SameSite=None for HTTPS deployments so the SPA can send
+// session cookies when it is hosted on a different origin than the API. Local
+// HTTP development keeps Lax because SameSite=None requires Secure.
+func (s *Server) cookieSameSite() stdhttp.SameSite {
+	if s.spotify != nil && s.spotify.Config().CookieSecure {
+		return stdhttp.SameSiteNoneMode
+	}
+	return stdhttp.SameSiteLaxMode
 }
 
 func (s *Server) clearStateCookie(c echo.Context) {
@@ -147,7 +167,7 @@ func (s *Server) clearStateCookie(c echo.Context) {
 		MaxAge:   -1,
 		HttpOnly: true,
 		Secure:   s.spotify.Config().CookieSecure,
-		SameSite: stdhttp.SameSiteLaxMode,
+		SameSite: s.cookieSameSite(),
 	})
 }
 
@@ -162,7 +182,7 @@ func (s *Server) clearSessionCookie(c echo.Context) {
 		MaxAge:   -1,
 		HttpOnly: true,
 		Secure:   s.spotify.Config().CookieSecure,
-		SameSite: stdhttp.SameSiteLaxMode,
+		SameSite: s.cookieSameSite(),
 	})
 }
 
@@ -602,7 +622,7 @@ func writeGameError(c echo.Context, err error) error {
 		switch gameErr.Code {
 		case "room_not_found", "player_not_found", "playlist_not_found":
 			status = stdhttp.StatusNotFound
-		case "host_only", "not_active_player", "playlist_private", "spotify_not_premium":
+		case "host_only", "not_active_player", "playlist_private", "spotify_not_premium", "forbidden_origin":
 			status = stdhttp.StatusForbidden
 		case "spotify_auth_required":
 			status = stdhttp.StatusUnauthorized

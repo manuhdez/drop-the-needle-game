@@ -158,11 +158,18 @@ Rules:
 
 - `SPOTIFY_REDIRECT_URI` must match the Developer Dashboard exactly.
 - In production set `COOKIE_SECURE=true` and use HTTPS for both `SPOTIFY_REDIRECT_URI`
-  and `WEB_ORIGIN`.
+  and `WEB_ORIGIN`. With `COOKIE_SECURE=true`, cookies are issued with `SameSite=None;
+  Secure` so a frontend hosted on a different origin can send them; local HTTP
+  development keeps `SameSite=Lax`.
 - Never put `SPOTIFY_CLIENT_SECRET` or tokens in frontend `VITE_*` variables.
-- If the frontend and API are ever on different origins, configure Echo CORS with explicit
-  allowed origins and credentials; otherwise Vite's `/api` proxy / a same-origin reverse
-  proxy keeps cookies same-site.
+- For split deployments (for example Vercel frontend + Render backend), set
+  `VITE_API_BASE_URL` to the absolute backend URL including `/api` and set `WEB_ORIGIN` to
+  the exact frontend origin (no trailing slash). The backend enables credentialed CORS
+  and an `Origin` check on mutating requests for that origin only. Third-party cookie
+  blocking in some browsers can still prevent cross-origin login; a same-origin proxy
+  avoids that caveat.
+- If the frontend and API share an origin (Vite `/api` proxy or reverse proxy), no CORS
+  setup is needed beyond keeping `WEB_ORIGIN` correct.
 - The server logs a clear warning at startup when `SPOTIFY_CLIENT_ID` or
   `SPOTIFY_CLIENT_SECRET` is missing; OAuth login, playlist inspection, and room creation
   then return `spotify_unavailable`.
@@ -358,10 +365,17 @@ and weaker 10-second clip control.
 
 ## Deployment
 
-- Serve the SPA and API from the same origin over HTTPS (reverse proxy or static serving).
-  Configure CORS with explicit origins and credentials only if splitting origins.
-- Set `SPOTIFY_REDIRECT_URI=https://<domain>/api/auth/spotify/callback` (matching the
-  Developer Dashboard character-for-character), `WEB_ORIGIN=https://<domain>`, and
+- Serve the SPA and API from the same origin over HTTPS (reverse proxy or static serving),
+  or deploy them separately.
+- Split-origin deployments (e.g. Vercel frontend + Render backend): set the frontend
+  `VITE_API_BASE_URL=https://<backend-domain>/api` at build time and set backend
+  `WEB_ORIGIN=https://<frontend-domain>` exactly (no trailing slash). Cookies use
+  `SameSite=None; Secure` when `COOKIE_SECURE=true`; the backend allows credentialed CORS
+  and rejects mutating requests from other origins. Note that browsers with third-party
+  cookie blocking may still reject cross-origin session cookies; proxy `/api` on the
+  frontend origin if that occurs.
+- Set `SPOTIFY_REDIRECT_URI=https://<backend-domain>/api/auth/spotify/callback` (matching the
+  Developer Dashboard character-for-character), `WEB_ORIGIN=https://<frontend-domain>`, and
   `COOKIE_SECURE=true`.
 - Set `SPOTIFY_CLIENT_ID` and `SPOTIFY_CLIENT_SECRET` on the backend only.
 - Spotify Development Mode limits authorized users (hosts only are affected) to 25;

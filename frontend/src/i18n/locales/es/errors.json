@@ -37,5 +37,6 @@
   "sdk_unavailable": "No se cargó el reproductor de Spotify. Revisa tu conexión y recarga.",
   "browser_unsupported": "Este navegador no es compatible con la reproducción de Spotify. Usa Chrome o Edge.",
   "internal_error": "Algo salió mal. Inténtalo de nuevo.",
-  "invalid_request": "Petición no válida. Revisa el formulario e inténtalo de nuevo."
+  "invalid_request": "Petición no válida. Revisa el formulario e inténtalo de nuevo.",
+  "forbidden_origin": "Esta petición se ha bloqueado por motivos de seguridad."
 }

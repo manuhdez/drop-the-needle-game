@@ -138,12 +138,18 @@ func newFakeSpotify(t *testing.T) *fakeSpotify {
 
 func newTestStack(t *testing.T) (*echo.Echo, *fakeSpotify) {
 	t.Helper()
+	return newTestStackWithConfig(t, false)
+}
+
+func newTestStackWithConfig(t *testing.T, cookieSecure bool) (*echo.Echo, *fakeSpotify) {
+	t.Helper()
 	fake := newFakeSpotify(t)
 	svc := spotify.NewService(spotify.Config{
 		ClientID:     "client-id",
 		ClientSecret: "client-secret",
 		RedirectURI:  "http://localhost:5173/api/auth/spotify/callback",
 		WebOrigin:    "http://localhost:5173",
+		CookieSecure: cookieSecure,
 		AccountsBase: fake.server.URL,
 		APIBase:      fake.server.URL + "/v1",
 	})
@@ -872,5 +878,130 @@ func TestRateLimitsReturn429AndRetryAfter(t *testing.T) {
 	}
 	if last.Code != http.StatusTooManyRequests || last.Header().Get("Retry-After") == "" {
 		t.Fatalf("room creation rate limit: expected 429 + Retry-After, got %d", last.Code)
+	}
+}
+
+func TestCORSAndOriginGuard(t *testing.T) {
+	e, _ := newTestStackWithConfig(t, true)
+
+	// Preflight from the configured frontend origin allows credentials.
+	preflight := httptest.NewRequest(http.MethodOptions, "/api/rooms", nil)
+	preflight.Header.Set(echo.HeaderOrigin, "http://localhost:5173")
+	preflight.Header.Set("Access-Control-Request-Method", "POST")
+	preflight.Header.Set("Access-Control-Request-Headers", "content-type")
+	preflightRec := httptest.NewRecorder()
+	e.ServeHTTP(preflightRec, preflight)
+	if preflightRec.Code >= 400 {
+		t.Fatalf("preflight: expected success, got %d: %s", preflightRec.Code, preflightRec.Body.String())
+	}
+	if got := preflightRec.Header().Get("Access-Control-Allow-Origin"); got != "http://localhost:5173" {
+		t.Fatalf("preflight allow-origin = %q", got)
+	}
+	if preflightRec.Header().Get("Access-Control-Allow-Credentials") != "true" {
+		t.Fatalf("preflight missing allow-credentials")
+	}
+	if !strings.Contains(strings.ToLower(preflightRec.Header().Get("Access-Control-Allow-Headers")), "content-type") {
+		t.Fatalf("preflight missing content-type header: %q", preflightRec.Header().Get("Access-Control-Allow-Headers"))
+	}
+
+	// Allowed origin passes the origin guard and still reaches auth (401).
+	req := httptest.NewRequest(http.MethodPost, "/api/rooms", strings.NewReader(`{"nickname":"Alice"}`))
+	req.Header.Set(echo.HeaderContentType, echo.MIMEApplicationJSON)
+	req.Header.Set(echo.HeaderOrigin, "http://localhost:5173")
+	rec := httptest.NewRecorder()
+	e.ServeHTTP(rec, req)
+	if rec.Code != http.StatusUnauthorized {
+		t.Fatalf("allowed origin: expected 401 from handler, got %d: %s", rec.Code, rec.Body.String())
+	}
+	if got := rec.Header().Get("Access-Control-Allow-Origin"); got != "http://localhost:5173" {
+		t.Fatalf("POST allow-origin = %q", got)
+	}
+
+	// Loopback alias is accepted for local development.
+	aliasReq := httptest.NewRequest(http.MethodPost, "/api/rooms", strings.NewReader(`{"nickname":"Alice"}`))
+	aliasReq.Header.Set(echo.HeaderContentType, echo.MIMEApplicationJSON)
+	aliasReq.Header.Set(echo.HeaderOrigin, "http://127.0.0.1:5173")
+	aliasRec := httptest.NewRecorder()
+	e.ServeHTTP(aliasRec, aliasReq)
+	if aliasRec.Code != http.StatusUnauthorized {
+		t.Fatalf("loopback alias: expected 401 from handler, got %d: %s", aliasRec.Code, aliasRec.Body.String())
+	}
+
+	// Mutating requests from a foreign origin are rejected with 403.
+	evilReq := httptest.NewRequest(http.MethodPost, "/api/rooms", strings.NewReader(`{"nickname":"Alice"}`))
+	evilReq.Header.Set(echo.HeaderContentType, echo.MIMEApplicationJSON)
+	evilReq.Header.Set(echo.HeaderOrigin, "https://evil.example")
+	evilRec := httptest.NewRecorder()
+	e.ServeHTTP(evilRec, evilReq)
+	if evilRec.Code != http.StatusForbidden {
+		t.Fatalf("evil origin: expected 403, got %d: %s", evilRec.Code, evilRec.Body.String())
+	}
+	var apiErr game.Error
+	_ = json.Unmarshal(evilRec.Body.Bytes(), &apiErr)
+	if apiErr.Code != "forbidden_origin" {
+		t.Fatalf("expected forbidden_origin, got %q", apiErr.Code)
+	}
+	if evilRec.Header().Get("Access-Control-Allow-Origin") != "" {
+		t.Fatal("foreign origin must not receive CORS allow-origin")
+	}
+
+	// GET from foreign origin is not blocked by the CSRF guard (and gets no CORS headers).
+	getReq := httptest.NewRequest(http.MethodGet, "/api/health", nil)
+	getReq.Header.Set(echo.HeaderOrigin, "https://evil.example")
+	getRec := httptest.NewRecorder()
+	e.ServeHTTP(getRec, getReq)
+	if getRec.Code != http.StatusOK {
+		t.Fatalf("evil GET: expected 200, got %d", getRec.Code)
+	}
+	if getRec.Header().Get("Access-Control-Allow-Origin") != "" {
+		t.Fatal("foreign origin must not receive CORS allow-origin on GET")
+	}
+}
+
+func TestSecureCookiesUseSameSiteNone(t *testing.T) {
+	e, _ := newTestStackWithConfig(t, true)
+
+	loginReq := httptest.NewRequest(http.MethodGet, "/api/auth/spotify/login?returnTo=/host", nil)
+	loginRec := httptest.NewRecorder()
+	e.ServeHTTP(loginRec, loginReq)
+	if loginRec.Code != http.StatusFound {
+		t.Fatalf("login: expected 302, got %d: %s", loginRec.Code, loginRec.Body.String())
+	}
+	stateCookie := findCookie(loginRec.Result().Cookies(), spotify.StateCookieName)
+	if stateCookie == nil {
+		t.Fatal("login did not set state cookie")
+	}
+	if stateCookie.SameSite != http.SameSiteNoneMode || !stateCookie.Secure || !stateCookie.HttpOnly {
+		t.Fatalf("state cookie flags: SameSite=%v Secure=%v HttpOnly=%v", stateCookie.SameSite, stateCookie.Secure, stateCookie.HttpOnly)
+	}
+	location, err := url.Parse(loginRec.Header().Get("Location"))
+	if err != nil {
+		t.Fatalf("parse authorize redirect: %v", err)
+	}
+	state := location.Query().Get("state")
+
+	callbackReq := httptest.NewRequest(http.MethodGet, "/api/auth/spotify/callback?code=test-code&state="+url.QueryEscape(state), nil)
+	callbackReq.AddCookie(stateCookie)
+	callbackRec := httptest.NewRecorder()
+	e.ServeHTTP(callbackRec, callbackReq)
+	if callbackRec.Code != http.StatusFound {
+		t.Fatalf("callback: expected 302, got %d: %s", callbackRec.Code, callbackRec.Body.String())
+	}
+	if strings.Contains(callbackRec.Header().Get("Location"), "spotifyError") {
+		t.Fatalf("callback failed: %s", callbackRec.Header().Get("Location"))
+	}
+	sessionCookie := findCookie(callbackRec.Result().Cookies(), spotify.SessionCookieName)
+	if sessionCookie == nil {
+		t.Fatal("callback did not set session cookie")
+	}
+	if sessionCookie.SameSite != http.SameSiteNoneMode || !sessionCookie.Secure || !sessionCookie.HttpOnly {
+		t.Fatalf("session cookie flags: SameSite=%v Secure=%v HttpOnly=%v", sessionCookie.SameSite, sessionCookie.Secure, sessionCookie.HttpOnly)
+	}
+
+	// Disconnect/clear cookies keep the SameSite=None; Secure attributes.
+	discRec := requestJSONCookie(t, e, http.MethodPost, "/api/auth/spotify/disconnect", map[string]any{}, sessionCookie)
+	cleared := findCookie(discRec.Result().Cookies(), spotify.SessionCookieName)
+	if cleared == nil || cleared.SameSite != http.SameSiteNoneMode || !cleared.Secure {
+		t.Fatalf("cleared session cookie flags: %+v", cleared)
 	}
 }
