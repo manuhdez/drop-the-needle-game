@@ -1,0 +1,10 @@
+root = "."
+tmp_dir = "backend/tmp"
+
+[build]
+  cmd = "go -C backend build -o ./tmp/main ./cmd/server"
+  bin = "./backend/tmp/main"
+  include_ext = ["go"]
+  exclude_dir = ["frontend", "design", "tmp", "vendor"]
+  delay = 200
+  stop_on_error = true
