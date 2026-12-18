@@ -6,4 +6,10 @@ services:
       - "8080:8080"
     environment:
       PORT: 8080
+      SPOTIFY_CLIENT_ID: ${SPOTIFY_CLIENT_ID:-}
+      SPOTIFY_CLIENT_SECRET: ${SPOTIFY_CLIENT_SECRET:-}
+      SPOTIFY_REDIRECT_URI: ${SPOTIFY_REDIRECT_URI:-http://localhost:5173/api/auth/spotify/callback}
+      WEB_ORIGIN: ${WEB_ORIGIN:-http://localhost:5173}
+      COOKIE_SECURE: ${COOKIE_SECURE:-false}
+      DEFAULT_PLAYLIST_URL: ${DEFAULT_PLAYLIST_URL:-https://open.spotify.com/playlist/47hmp4Ww23PqrcqG70WclL?si=32c6d160e7274043}
     restart: unless-stopped

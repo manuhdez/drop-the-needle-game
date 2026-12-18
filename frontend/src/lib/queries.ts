@@ -9,12 +9,29 @@ import type {
   ChallengeInput,
   CreateRoomInput,
   JoinRoomInput,
+  PlaybackInput,
   RoomActionInput,
   RoomSnapshot,
   SubmitPlacementInput,
 } from '../types/game';
 
 export const roomKey = (code: string | undefined) => ['room', code?.toUpperCase()] as const;
+export const spotifyStatusKey = ['spotify', 'status'] as const;
+
+export function useSpotifyStatus() {
+  return useQuery({
+    queryKey: spotifyStatusKey,
+    queryFn: api.getSpotifyStatus,
+    retry: false,
+    staleTime: 15_000,
+  });
+}
+
+export function useInspectPlaylist() {
+  return useMutation({
+    mutationFn: api.inspectPlaylist,
+  });
+}
 
 export function useRoom(code: string | undefined, viewerId: string | null) {
   return useQuery({
@@ -118,6 +135,31 @@ export function useBuyCard() {
     mutationFn: api.buyCard,
     onSuccess: (data, variables) => {
       queryClient.setQueryData(roomKey(variables.code), data.snapshot);
+      queryClient.invalidateQueries({ queryKey: roomKey(variables.code) });
+    },
+  });
+}
+
+export function useNextListen(options?: SnapshotMutationOptions<RoomActionInput>) {
+  return useRoomMutation(api.nextListen, options);
+}
+
+export function usePlaybackStarted() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (input: PlaybackInput) => api.playbackStarted(input),
+    onSuccess: (data, variables) => {
+      queryClient.setQueryData(roomKey(variables.code), data);
+    },
+  });
+}
+
+export function usePlaybackFailed() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (input: PlaybackInput) => api.playbackFailed(input),
+    onSuccess: (data, variables) => {
+      queryClient.setQueryData(roomKey(variables.code), data);
       queryClient.invalidateQueries({ queryKey: roomKey(variables.code) });
     },
   });

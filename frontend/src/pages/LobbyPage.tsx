@@ -4,6 +4,7 @@ import { useNavigate } from 'react-router-dom';
 import { AppHeader, Button, HomeIndicator, PlayerBadge, Tag } from '../components/ui';
 import { errorMessage } from '../lib/api';
 import { useLeaveRoom, useStartGame } from '../lib/queries';
+import { useSpotifyPlayer } from '../spotify/SpotifyPlayerProvider';
 import { clearSession } from '../lib/session';
 import type { RoomSnapshot } from '../types/game';
 
@@ -25,6 +26,7 @@ export function LobbyPage({
 
   const startGame = useStartGame();
   const leaveRoom = useLeaveRoom();
+  const spotifyPlayer = useSpotifyPlayer();
 
   const handleCopy = async () => {
     try {
@@ -102,6 +104,14 @@ export function LobbyPage({
           </span>
         </section>
 
+        {snapshot.config.playlistImageUrl && (
+          <img
+            src={snapshot.config.playlistImageUrl}
+            alt=""
+            style={{ width: 96, height: 96, borderRadius: 10, objectFit: 'cover', alignSelf: 'center' }}
+          />
+        )}
+
         <div className="body-sm" style={{ padding: '0 2px' }}>
           {t('playlist', {
             name: snapshot.config.playlistName,
@@ -147,7 +157,10 @@ export function LobbyPage({
               variant="primary"
               withArrow
               disabled={competingCount < 2 || startGame.isPending}
-              onClick={() => startGame.mutate({ code: snapshot.code, playerId: viewerId })}
+              onClick={() => {
+                spotifyPlayer.activate();
+                startGame.mutate({ code: snapshot.code, playerId: viewerId });
+              }}
             >
               {startGame.isPending ? t('starting') : t('startGame')}
             </Button>

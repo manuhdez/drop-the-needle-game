@@ -3,6 +3,7 @@ import { AppHeader, Button, HomeIndicator, ScreenIntro, Tag, TokenChip } from '.
 import { PlayerRow } from '../../components/PlayerRow';
 import { errorMessage } from '../../lib/api';
 import { useReadyPlayer } from '../../lib/queries';
+import { useSpotifyPlayer } from '../../spotify/SpotifyPlayerProvider';
 import { CHALLENGE_MODE_ENABLED, TOKEN_SHOP_ENABLED } from '../../lib/features';
 import type { RoomSnapshot } from '../../types/game';
 
@@ -16,6 +17,7 @@ export function StartingPage({
   const { t } = useTranslation(['game', 'common']);
   const viewer = snapshot.players.find((p) => p.id === viewerId);
   const ready = useReadyPlayer();
+  const spotifyPlayer = useSpotifyPlayer();
   if (!viewer) return null;
 
   const startingCard = viewer.timeline[0];
@@ -27,6 +29,7 @@ export function StartingPage({
 
   const handleReady = () => {
     if (ready.isPending || viewer.ready) return;
+    spotifyPlayer.activate();
     ready.mutate({ code: snapshot.code, playerId: viewerId });
   };
 
@@ -63,9 +66,6 @@ export function StartingPage({
           <section className="panel panel--lime" style={{ gap: 5 }}>
             <span className="eyebrow eyebrow--ink">{t('starting.startingCard')}</span>
             <span className="title-xl">{startingCard.year}</span>
-            <span className="title-md">
-              {startingCard.title} · {startingCard.artist}
-            </span>
           </section>
         )}
 

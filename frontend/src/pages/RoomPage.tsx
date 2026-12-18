@@ -1,7 +1,8 @@
-import { useEffect } from 'react';
+import { useEffect, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate, useParams } from 'react-router-dom';
 import { AppHeader, Button, HomeIndicator, LoadingScreen } from '../components/ui';
+import { HostPlaybackBridge } from '../components/HostPlaybackBridge';
 import { errorMessage } from '../lib/api';
 import { useRoom } from '../lib/queries';
 import { clearSession, getSessionForRoom } from '../lib/session';
@@ -101,37 +102,53 @@ export function RoomPage() {
   }
 
   const isActive = snapshot.activePlayerId === playerId;
+  let page: ReactNode = null;
 
   switch (snapshot.phase) {
     case 'lobby':
-      return <LobbyPage snapshot={snapshot} viewerId={playerId} />;
+      page = <LobbyPage snapshot={snapshot} viewerId={playerId} />;
+      break;
     case 'starting':
-      return <StartingPage snapshot={snapshot} viewerId={playerId} />;
+      page = <StartingPage snapshot={snapshot} viewerId={playerId} />;
+      break;
     case 'listen':
-      return isActive ? (
+      page = isActive ? (
         <TurnListenPage snapshot={snapshot} viewerId={playerId} />
       ) : (
         <WaitingPage snapshot={snapshot} viewerId={playerId} phase="listen" />
       );
+      break;
     case 'place':
-      return isActive ? (
+      page = isActive ? (
         <PlaceCardPage snapshot={snapshot} viewerId={playerId} />
       ) : (
         <WaitingPage snapshot={snapshot} viewerId={playerId} phase="place" />
       );
+      break;
     case 'challenge':
-      return CHALLENGE_MODE_ENABLED ? (
+      page = CHALLENGE_MODE_ENABLED ? (
         <ChallengePage snapshot={snapshot} viewerId={playerId} />
       ) : (
         <LoadingScreen label={t('resolvingPick')} />
       );
+      break;
     case 'reveal':
-      return <RevealPage snapshot={snapshot} viewerId={playerId} />;
+      page = <RevealPage snapshot={snapshot} viewerId={playerId} />;
+      break;
     case 'standings':
-      return <StandingsPage snapshot={snapshot} viewerId={playerId} />;
+      page = <StandingsPage snapshot={snapshot} viewerId={playerId} />;
+      break;
     case 'ended':
-      return <WinnerPage snapshot={snapshot} viewerId={playerId} />;
+      page = <WinnerPage snapshot={snapshot} viewerId={playerId} />;
+      break;
     default:
-      return null;
+      page = null;
   }
+
+  return (
+    <>
+      {viewer.isHost && <HostPlaybackBridge snapshot={snapshot} viewerId={playerId} />}
+      {page}
+    </>
+  );
 }

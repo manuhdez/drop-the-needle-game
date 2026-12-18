@@ -1,5 +1,7 @@
 package game
 
+import "context"
+
 type PlayMode string
 
 const (
@@ -30,25 +32,63 @@ const (
 
 const RoomCodeAlphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
 
+type ListenStatus string
+
+const (
+	ListenPending ListenStatus = "pending"
+	ListenPlaying ListenStatus = "playing"
+	ListenEnded   ListenStatus = "ended"
+)
+
 type Error struct {
-	Code    string `json:"code"`
-	Message string `json:"message"`
+	Code       string `json:"code"`
+	Message    string `json:"message"`
+	RetryAfter int    `json:"retryAfter,omitempty"`
 }
 
 func (e *Error) Error() string {
 	return e.Message
 }
 
-func newError(code, message string) *Error {
+func NewError(code, message string) *Error {
 	return &Error{Code: code, Message: message}
 }
 
+func newError(code, message string) *Error {
+	return NewError(code, message)
+}
+
 type Track struct {
-	ID          string `json:"id"`
-	Title       string `json:"title"`
-	Artist      string `json:"artist"`
-	Year        int    `json:"year"`
-	DurationSec int    `json:"durationSec"`
+	ID         string `json:"id"`
+	URI        string `json:"-"`
+	Title      string `json:"title"`
+	Artist     string `json:"artist"`
+	Album      string `json:"album,omitempty"`
+	Year       int    `json:"year"`
+	DurationMs int    `json:"durationMs"`
+	ArtworkURL string `json:"artworkUrl,omitempty"`
+}
+
+type PlaylistSnapshot struct {
+	ID            string  `json:"id"`
+	URL           string  `json:"url,omitempty"`
+	Name          string  `json:"name"`
+	Description   string  `json:"description,omitempty"`
+	ImageURL      string  `json:"imageUrl,omitempty"`
+	TotalTracks   int     `json:"totalTracks"`
+	PlayableCount int     `json:"playableCount"`
+	Tracks        []Track `json:"-"`
+}
+
+type PlaylistProvider interface {
+	FetchPlaylist(ctx context.Context, rawURL string) (PlaylistSnapshot, error)
+}
+
+// PlaybackStopper is an optional capability a PlaylistProvider can implement so
+// the engine can ask the Spotify service to pause the host device when a turn
+// ends, even if the host browser's local stop timer does not fire.
+type PlaybackStopper interface {
+	StopHostPlayback(hostSpotifyUserID, deviceID string)
 }
 
 type TimelineCard struct {
@@ -67,6 +107,7 @@ type GameConfig struct {
 	GameMode          GameMode `json:"gameMode"`
 	PlaylistName      string   `json:"playlistName"`
 	PlaylistURL       string   `json:"playlistUrl"`
+	PlaylistImageURL  string   `json:"playlistImageUrl,omitempty"`
 	DeckSize          int      `json:"deckSize"`
 }
 
@@ -88,15 +129,28 @@ type TurnChallengeView struct {
 	GapIndex int    `json:"gapIndex"`
 }
 
+type HostPlaybackView struct {
+	TurnID       string       `json:"turnId"`
+	ListenIndex  int          `json:"listenIndex"`
+	TrackURI     string       `json:"trackUri"`
+	PositionMs   int          `json:"positionMs"`
+	DurationMs   int          `json:"durationMs"`
+	ListenStatus ListenStatus `json:"listenStatus"`
+	ListenEndsAt int64        `json:"listenEndsAt"`
+}
+
 type TurnView struct {
+	ID                string              `json:"id"`
 	ListenIndex       int                 `json:"listenIndex"`
 	MaxListens        int                 `json:"maxListens"`
+	ListenStatus      ListenStatus        `json:"listenStatus"`
 	ListenEndsAt      int64               `json:"listenEndsAt"`
 	TimerDeadline     *int64              `json:"timerDeadline"`
 	ClipDurationSec   int                 `json:"clipDurationSec"`
 	PlacementGap      *int                `json:"placementGap"`
 	Challenges        []TurnChallengeView `json:"challenges"`
 	DeclinedPlayerIDs []string            `json:"declinedPlayerIds"`
+	HostPlayback      *HostPlaybackView   `json:"hostPlayback,omitempty"`
 }
 
 type RevealView struct {
@@ -145,8 +199,9 @@ type CreateRoomConfig struct {
 }
 
 type CreateRoomInput struct {
-	Nickname string           `json:"nickname"`
-	Config   CreateRoomConfig `json:"config"`
+	Nickname          string           `json:"nickname"`
+	Config            CreateRoomConfig `json:"config"`
+	HostSpotifyUserID string           `json:"-"`
 }
 
 type CreateRoomResult struct {
@@ -165,15 +220,26 @@ type JoinRoomResult struct {
 }
 
 type RoomActionInput struct {
-	Code     string `json:"code"`
-	PlayerID string `json:"playerId"`
+	Code         string `json:"code"`
+	PlayerID     string `json:"playerId"`
+	HostVerified bool   `json:"-"`
+}
+
+type PlaybackInput struct {
+	Code         string `json:"code"`
+	PlayerID     string `json:"playerId"`
+	TurnID       string `json:"turnId"`
+	ListenIndex  int    `json:"listenIndex"`
+	DeviceID     string `json:"deviceId,omitempty"`
+	HostVerified bool   `json:"-"`
 }
 
 type SubmitPlacementInput struct {
-	Code     string `json:"code"`
-	PlayerID string `json:"playerId"`
-	GapIndex int    `json:"gapIndex"`
-	Guess    string `json:"guess"`
+	Code         string `json:"code"`
+	PlayerID     string `json:"playerId"`
+	GapIndex     int    `json:"gapIndex"`
+	Guess        string `json:"guess,omitempty"`
+	HostVerified bool   `json:"-"`
 }
 
 type BuyCardResult struct {

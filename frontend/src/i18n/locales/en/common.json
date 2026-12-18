@@ -37,5 +37,6 @@
   "secondsTimer": "{{seconds}} sec timer",
   "hostPlays": "host plays",
   "djOnly": "DJ only",
-  "errorGeneric": "Something went wrong. Please try again."
+  "errorGeneric": "Something went wrong. Please try again.",
+  "enableAudio": "Enable audio"
 }

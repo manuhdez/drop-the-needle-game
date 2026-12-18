@@ -178,6 +178,22 @@
     "timeRemaining": "Tiempo restante",
     "timeLeft": "Tiempo restante",
     "mysterySong": "Canción misteriosa",
-    "clipLength": "CLIP DE {{seconds}} SEG"
+    "clipLength": "CLIP DE {{seconds}} SEG",
+    "pending": "ESPERANDO MÚSICA"
+  },
+  "hostControls": {
+    "title": "REPRODUCCIÓN DEL ANFITRIÓN",
+    "deviceReady": "Dispositivo listo",
+    "deviceWait": "Conectando…",
+    "deviceError": "Error de reproducción",
+    "statusPending": "Esperando a que empiece la reproducción…",
+    "statusPlaying": "Escucha {{index}} de {{max}} en reproducción",
+    "statusEnded": "Escucha {{index}} de {{max}} terminada",
+    "nextListen": "Reproducir siguiente escucha",
+    "starting": "Iniciando…",
+    "hintWait": "La siguiente escucha se desbloquea cuando termina este clip.",
+    "hintNoMore": "Ya has usado todas las escuchas de esta canción.",
+    "hintTime": "No queda suficiente tiempo de colocación.",
+    "hintReady": "Reproduce otro fragmento de 10 segundos de la misma canción."
   }
 }

@@ -37,5 +37,6 @@
   "secondsTimer": "Temporizador de {{seconds}} s",
   "hostPlays": "anfitrión juega",
   "djOnly": "solo DJ",
-  "errorGeneric": "Algo salió mal. Inténtalo de nuevo."
+  "errorGeneric": "Algo salió mal. Inténtalo de nuevo.",
+  "enableAudio": "Activar audio"
 }

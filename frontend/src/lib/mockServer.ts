@@ -10,6 +10,7 @@ import {
   type GameConfig,
   type JoinRoomInput,
   type JoinRoomResult,
+  type ListenStatus,
   type PlayerView,
   type RevealView,
   type RoomActionInput,
@@ -20,7 +21,7 @@ import {
   type Track,
 } from '../types/game';
 
-const STORAGE_KEY = 'dtn_mock_rooms_v1';
+const STORAGE_KEY = 'dtn_mock_rooms_v2';
 
 export class MockApiError extends Error {
   code: string;
@@ -43,8 +44,10 @@ interface InternalPlayer {
 }
 
 interface InternalTurn {
+  id: string;
   track: Track;
   listenIndex: number;
+  listenStatus: ListenStatus;
   listenEndsAt: number;
   timerDeadline: number | null;
   placement: { gapIndex: number; correct: boolean; nameBonus: boolean } | null;
@@ -207,21 +210,37 @@ function insertCard(player: InternalPlayer, track: Track, isStarting = false): T
   return card;
 }
 
+function insertStartingCard(player: InternalPlayer, year: number) {
+  const card: TimelineCard = {
+    id: uid('card'),
+    year,
+    title: '',
+    artist: '',
+    isStarting: true,
+    addedThisRound: false,
+  };
+  player.timeline = [...player.timeline, card].sort((a, b) => a.year - b.year);
+  return card;
+}
+
 function dealStartingCards(room: InternalRoom) {
-  const deck = shuffle(TRACKS);
-  const usedYears = new Set<number>();
+  // Starting cards are year-only and are not drawn from the deck, matching the
+  // real engine: every playable track is shuffled into the deck.
+  const years = Array.from(new Set(TRACKS.map((t) => t.year))).sort((a, b) => a - b);
+  const yearPool = shuffle(years);
+  let yearIndex = 0;
   for (const player of room.players) {
     player.timeline = [];
     player.tokens = 2;
-    if (!player.competing) continue;
+    if (!player.competing || years.length === 0) continue;
 
-    let index = deck.findIndex((t) => !usedYears.has(t.year));
-    if (index === -1) index = 0;
-    const [track] = deck.splice(index, 1);
-    usedYears.add(track.year);
-    insertCard(player, track, true);
+    const year =
+      yearIndex < yearPool.length
+        ? yearPool[yearIndex++]
+        : years[Math.floor(Math.random() * years.length)];
+    insertStartingCard(player, year);
   }
-  room.deck = deck;
+  room.deck = shuffle(TRACKS);
   room.turn = null;
   room.revealState = null;
   room.winnerIds = [];
@@ -264,8 +283,10 @@ function startTurn(room: InternalRoom) {
   const now = Date.now();
   clearRoundHighlights(room);
   room.turn = {
+    id: uid('turn'),
     track,
     listenIndex: 1,
+    listenStatus: 'playing',
     listenEndsAt: now + 10_000,
     timerDeadline:
       room.config.placementTimerSec !== null
@@ -373,6 +394,14 @@ function tick(room: InternalRoom) {
     return;
   }
   if (
+    room.turn &&
+    (room.phase === 'listen' || room.phase === 'place') &&
+    room.turn.listenStatus === 'playing' &&
+    now >= room.turn.listenEndsAt
+  ) {
+    room.turn.listenStatus = 'ended';
+  }
+  if (
     (room.phase === 'listen' || room.phase === 'place') &&
     room.turn?.timerDeadline &&
     now >= room.turn.timerDeadline
@@ -462,8 +491,10 @@ function toSnapshot(room: InternalRoom, viewerId: string | null): RoomSnapshot {
     deckSize: room.deck.length,
     turn: room.turn
       ? {
+          id: room.turn.id,
           listenIndex: room.turn.listenIndex,
           maxListens: 3,
+          listenStatus: room.turn.listenStatus,
           listenEndsAt: room.turn.listenEndsAt,
           timerDeadline: room.turn.timerDeadline,
           challengeDeadline: room.turn.challengeDeadline,
@@ -491,9 +522,12 @@ function playlistNameFromUrl(url: string) {
 export async function getDefaultPlaylists(): Promise<DefaultPlaylist[]> {
   return [
     {
-      id: 'original',
-      name: 'Original',
-      url: 'https://open.spotify.com/playlist/37i9dQZF1DXcBWIGoYBM5M',
+      id: 'default',
+      name: 'Default playlist',
+      url:
+        import.meta.env.VITE_DEFAULT_PLAYLIST_URL?.trim() ||
+        'https://open.spotify.com/playlist/47hmp4Ww23PqrcqG70WclL?si=32c6d160e7274043',
+      isDefault: true,
     },
   ];
 }
@@ -805,13 +839,47 @@ export async function skipSong(input: RoomActionInput) {
     player.tokens -= 1;
     const track = room.deck.shift() as Track;
     const now = Date.now();
-    room.turn.track = track;
-    room.turn.listenIndex = 1;
-    room.turn.listenEndsAt = now + 10_000;
-    room.turn.timerDeadline =
-      room.config.placementTimerSec !== null
-        ? now + room.config.placementTimerSec * 1000
-        : null;
+    room.turn = {
+      id: uid('turn'),
+      track,
+      listenIndex: 1,
+      listenStatus: 'playing',
+      listenEndsAt: now + 10_000,
+      timerDeadline:
+        room.config.placementTimerSec !== null
+          ? now + room.config.placementTimerSec * 1000
+          : null,
+      placement: null,
+      challenges: [],
+      declined: [],
+      challengeDeadline: null,
+    };
+    return toSnapshot(room, input.playerId);
+  });
+}
+
+export async function nextListen(input: RoomActionInput) {
+  return mutateRoom(input.code, (room) => {
+    const player = getPlayerOrThrow(room, input.playerId);
+    if (!player.isHost) throw new MockApiError('host_only', 'Only the host can start the next listen.');
+    if (!room.turn || (room.phase !== 'listen' && room.phase !== 'place')) {
+      throw new MockApiError('invalid_phase', 'There is no active turn.');
+    }
+    if (room.turn.listenIndex >= 3) {
+      throw new MockApiError('invalid_phase', 'No listens remaining for this track.');
+    }
+    if (room.turn.listenStatus !== 'ended') {
+      throw new MockApiError('invalid_phase', 'Wait for the current listen to finish.');
+    }
+    if (
+      room.turn.timerDeadline &&
+      room.turn.timerDeadline - Date.now() < 10_000
+    ) {
+      throw new MockApiError('invalid_phase', 'Not enough placement time remains.');
+    }
+    room.turn.listenIndex += 1;
+    room.turn.listenStatus = 'playing';
+    room.turn.listenEndsAt = Date.now() + 10_000;
     return toSnapshot(room, input.playerId);
   });
 }

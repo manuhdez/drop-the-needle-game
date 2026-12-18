@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
 import {
@@ -8,14 +8,16 @@ import {
   ScreenIntro,
   Tag,
 } from '../components/ui';
-import { errorMessage } from '../lib/api';
-import { useCreateRoom } from '../lib/queries';
+import { api, errorMessage, isMockMode, spotifyLoginUrl } from '../lib/api';
+import { useCreateRoom, useSpotifyStatus } from '../lib/queries';
 import { getLastNickname, rememberNickname, setSession } from '../lib/session';
-import type { GameMode, PlayMode } from '../types/game';
+import { useSpotifyPlayer } from '../spotify/SpotifyPlayerProvider';
+import type { GameMode, PlaylistInspection, PlayMode } from '../types/game';
 
+const DRAFT_KEY = 'dtn_host_draft_v1';
 const DEFAULT_PLAYLIST =
   import.meta.env.VITE_DEFAULT_PLAYLIST_URL?.trim() ||
-  'https://open.spotify.com/playlist/37i9dQZF1DXcBWIGoYBM5M';
+  'https://open.spotify.com/playlist/47hmp4Ww23PqrcqG70WclL';
 const targetOptions = [8, 10, 12];
 const timerOptions: { labelKey: string; value: number | null }[] = [
   { labelKey: 'timerOff', value: null },
@@ -34,15 +36,131 @@ const gameModes: { labelKey: string; value: GameMode; disabled?: boolean }[] = [
   { labelKey: 'coop', value: 'coop', disabled: true },
 ];
 
+function looksLikePlaylistUrl(value: string) {
+  return /spotify\.com\/(?:intl-[a-z-]+\/)?playlist\/|spotify:playlist:/.test(value.trim());
+}
+
+interface HostDraft {
+  nickname?: string;
+  playlistUrl?: string;
+  targetCards?: number;
+  placementTimerSec?: number | null;
+  playMode?: PlayMode;
+  gameMode?: GameMode;
+}
+
+function readDraft(): HostDraft {
+  try {
+    const raw = sessionStorage.getItem(DRAFT_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw) as HostDraft;
+    if (!parsed || typeof parsed !== 'object') return {};
+    return parsed;
+  } catch {
+    return {};
+  }
+}
+
 export function HostSetupPage() {
-  const { t } = useTranslation(['host', 'common']);
+  const { t } = useTranslation(['host', 'common', 'errors']);
   const navigate = useNavigate();
-  const [nickname, setNickname] = useState(() => getLastNickname() || 'Kai');
-  const [playlistUrl, setPlaylistUrl] = useState(DEFAULT_PLAYLIST);
-  const [targetCards, setTargetCards] = useState(10);
-  const [placementTimerSec, setPlacementTimerSec] = useState<number | null>(45);
-  const [playMode, setPlayMode] = useState<PlayMode>('host_plays');
-  const [gameMode, setGameMode] = useState<GameMode>('original');
+  const [initialDraft] = useState<HostDraft>(() => readDraft());
+  const [nickname, setNickname] = useState(
+    () => initialDraft.nickname?.trim() || getLastNickname() || 'Kai',
+  );
+  const [playlistUrl, setPlaylistUrl] = useState(
+    () => initialDraft.playlistUrl?.trim() || DEFAULT_PLAYLIST,
+  );
+  const [targetCards, setTargetCards] = useState(() =>
+    targetOptions.includes(initialDraft.targetCards ?? -1)
+      ? (initialDraft.targetCards as number)
+      : 10,
+  );
+  const [placementTimerSec, setPlacementTimerSec] = useState<number | null>(() =>
+    timerOptions.some((option) => option.value === initialDraft.placementTimerSec)
+      ? (initialDraft.placementTimerSec ?? null)
+      : 45,
+  );
+  const [playMode, setPlayMode] = useState<PlayMode>(() =>
+    playModes.some((mode) => mode.value === initialDraft.playMode)
+      ? (initialDraft.playMode as PlayMode)
+      : 'host_plays',
+  );
+  const [gameMode, setGameMode] = useState<GameMode>(() =>
+    gameModes.some((mode) => mode.value === initialDraft.gameMode && !mode.disabled)
+      ? (initialDraft.gameMode as GameMode)
+      : 'original',
+  );
+
+  const [callbackError, setCallbackError] = useState<string | null>(() => {
+    const params = new URLSearchParams(window.location.search);
+    return params.get('spotifyError');
+  });
+  const [inspected, setInspected] = useState<PlaylistInspection | null>(null);
+  const [inspectedUrl, setInspectedUrl] = useState('');
+  const [inspectError, setInspectError] = useState<Error | null>(null);
+  const [inspectLoading, setInspectLoading] = useState(false);
+  const [disconnecting, setDisconnecting] = useState(false);
+  const inspectSeq = useRef(0);
+
+  const statusQuery = useSpotifyStatus();
+  const status = statusQuery.data;
+  const spotifyPlayer = useSpotifyPlayer();
+
+  useEffect(() => {
+    try {
+      sessionStorage.setItem(
+        DRAFT_KEY,
+        JSON.stringify({
+          nickname: nickname.trim(),
+          playlistUrl: playlistUrl.trim(),
+          targetCards,
+          placementTimerSec,
+          playMode,
+          gameMode,
+        }),
+      );
+    } catch {
+      // Draft persistence is best-effort.
+    }
+  }, [nickname, playlistUrl, targetCards, placementTimerSec, playMode, gameMode]);
+
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    if (params.has('spotify') || params.has('spotifyError')) {
+      navigate('/host', { replace: true });
+    }
+  }, [navigate]);
+
+  useEffect(() => {
+    const trimmed = playlistUrl.trim();
+    inspectSeq.current += 1;
+    const seq = inspectSeq.current;
+    setInspected(null);
+    setInspectedUrl('');
+    setInspectError(null);
+    if (!looksLikePlaylistUrl(trimmed)) {
+      setInspectLoading(false);
+      return;
+    }
+    setInspectLoading(true);
+    const timer = window.setTimeout(() => {
+      api
+        .inspectPlaylist(trimmed)
+        .then((result) => {
+          if (inspectSeq.current !== seq) return;
+          setInspected(result);
+          setInspectedUrl(trimmed);
+          setInspectLoading(false);
+        })
+        .catch((error: unknown) => {
+          if (inspectSeq.current !== seq) return;
+          setInspectError(error instanceof Error ? error : new Error('inspect_failed'));
+          setInspectLoading(false);
+        });
+    }, 400);
+    return () => window.clearTimeout(timer);
+  }, [playlistUrl]);
 
   const createRoom = useCreateRoom({
     onSuccess: ({ code, playerId }) => {
@@ -52,14 +170,50 @@ export function HostSetupPage() {
     },
   });
 
-  const playlistValid = useMemo(
-    () => /spotify\.com\/playlist\/|spotify:playlist:/.test(playlistUrl.trim()),
-    [playlistUrl],
-  );
+  const playlistValid = looksLikePlaylistUrl(playlistUrl);
   const nicknameValid = nickname.trim().length >= 2 && nickname.trim().length <= 16;
+  const spotifyReady = Boolean(status?.connected && status.premium && status.scopesOk);
+  const playlistReady = Boolean(
+    inspected &&
+      inspectedUrl === playlistUrl.trim() &&
+      inspected.playableCount >= 20 &&
+      !inspectLoading,
+  );
+
+  const handleConnect = () => {
+    setCallbackError(null);
+    spotifyPlayer.activate();
+    try {
+      sessionStorage.setItem(
+        DRAFT_KEY,
+        JSON.stringify({
+          nickname: nickname.trim(),
+          playlistUrl: playlistUrl.trim(),
+          targetCards,
+          placementTimerSec,
+          playMode,
+          gameMode,
+        }),
+      );
+    } catch {
+      // Draft persistence is best-effort.
+    }
+    window.location.assign(spotifyLoginUrl('/host'));
+  };
+
+  const handleDisconnect = async () => {
+    if (disconnecting) return;
+    setDisconnecting(true);
+    try {
+      await api.disconnectSpotify();
+      await statusQuery.refetch();
+    } finally {
+      setDisconnecting(false);
+    }
+  };
 
   const handleSubmit = () => {
-    if (!nicknameValid || !playlistValid || createRoom.isPending) return;
+    if (!nicknameValid || !spotifyReady || !playlistReady || createRoom.isPending) return;
     createRoom.mutate({
       nickname: nickname.trim(),
       config: {
@@ -71,6 +225,12 @@ export function HostSetupPage() {
       },
     });
   };
+
+  const callbackErrorMessage = callbackError
+    ? t(`errors:${callbackError}`, {
+        defaultValue: t('errors:spotify_auth_required'),
+      })
+    : null;
 
   return (
     <div className="screen">
@@ -105,8 +265,118 @@ export function HostSetupPage() {
 
         <section className="settings-card">
           <div className="result-row">
+            <span className="label-lg">{t('spotifyAccount')}</span>
+            <Tag
+              color={
+                status?.connected
+                  ? status.premium && status.scopesOk
+                    ? 'green'
+                    : 'outline'
+                  : 'white'
+              }
+            >
+              {status?.connected
+                ? status.premium && status.scopesOk
+                  ? t('premiumReady')
+                  : t('notPremium')
+                : t('notConnected')}
+            </Tag>
+          </div>
+          {statusQuery.isLoading ? (
+            <p className="field__hint">{t('checkingSpotify')}</p>
+          ) : status?.connected ? (
+            <>
+              <p className="body-sm">
+                {t('connectedAs', { name: status.displayName ?? 'Spotify' })}
+              </p>
+              {!status.premium && (
+                <p className="form-error" role="alert">
+                  {t('premiumRequired')}
+                </p>
+              )}
+              {status.premium && !status.scopesOk && (
+                <p className="form-error" role="alert">
+                  {t('scopesRequired')}
+                </p>
+              )}
+              <Button variant="secondary" onClick={handleDisconnect} disabled={disconnecting}>
+                {disconnecting ? t('disconnecting') : t('disconnectSpotify')}
+              </Button>
+            </>
+          ) : (
+            <>
+              <p className="field__hint">{t('spotifyConnectHint')}</p>
+              <Button variant="primary" onClick={handleConnect}>
+                {t('connectSpotify')}
+              </Button>
+            </>
+          )}
+          {callbackErrorMessage && (
+            <p className="form-error" role="alert">
+              {callbackErrorMessage}
+            </p>
+          )}
+          {statusQuery.isError && (
+            <p className="form-error" role="alert">
+              {errorMessage(statusQuery.error)}
+            </p>
+          )}
+        </section>
+
+        <section className="settings-card">
+          <div className="result-row">
+            <span className="label-lg">{t('playback')}</span>
+            {isMockMode ? (
+              <Tag color="outline">{t('demoMode')}</Tag>
+            ) : !status?.connected ? (
+              <Tag color="white">{t('deviceNeedsSpotify')}</Tag>
+            ) : spotifyPlayer.drmSupported === false ? (
+              <Tag color="outline">{t('deviceUnsupported')}</Tag>
+            ) : spotifyPlayer.error ? (
+              <Tag color="outline">{t('deviceError')}</Tag>
+            ) : spotifyPlayer.ready && spotifyPlayer.deviceId ? (
+              <Tag color="green">{t('deviceReady')}</Tag>
+            ) : (
+              <Tag color="white">{t('deviceConnecting')}</Tag>
+            )}
+          </div>
+          {isMockMode ? (
+            <p className="field__hint">{t('demoPlaybackUnsupported')}</p>
+          ) : !status?.connected || !status.premium || !status.scopesOk ? (
+            <p className="field__hint">{t('playbackConnectHint')}</p>
+          ) : spotifyPlayer.drmSupported === false ? (
+            <p className="form-error" role="alert">
+              {t('browserUnsupported')}
+            </p>
+          ) : (
+            <>
+              {spotifyPlayer.error && (
+                <p className="form-error" role="alert">
+                  {t(`errors:${spotifyPlayer.error}`, {
+                    defaultValue: spotifyPlayer.error,
+                  })}
+                </p>
+              )}
+              <p className="field__hint">
+                {spotifyPlayer.ready ? t('deviceReadyHint') : t('deviceConnectingHint')}
+              </p>
+              <Button
+                variant="secondary"
+                onClick={() => spotifyPlayer.activate()}
+                disabled={!spotifyPlayer.ready}
+              >
+                {t('enableAudio')}
+              </Button>
+            </>
+          )}
+        </section>
+
+        <section className="settings-card">
+          <div className="result-row">
             <span className="label-lg">{t('playlist')}</span>
-            <Tag color="green">{t('premiumReady')}</Tag>
+            {playlistReady && inspected && (
+              <Tag color="green">{t('playableTracks', { count: inspected.playableCount })}</Tag>
+            )}
           </div>
           <input
             className="input input--compact"
@@ -117,11 +387,38 @@ export function HostSetupPage() {
             autoComplete="off"
             spellCheck={false}
           />
-          {playlistValid ? (
-            <div className="inline-note inline-note--green">{t('playlistValid')}</div>
-          ) : (
-            <p className="field__hint">{t('playlistHint')}</p>
+          {!playlistValid && <p className="field__hint">{t('playlistHint')}</p>}
+          {playlistValid && inspectLoading && (
+            <p className="field__hint">{t('inspectingPlaylist')}</p>
           )}
+          {playlistValid && !inspectLoading && inspectError && (
+            <p className="form-error" role="alert">
+              {errorMessage(inspectError)}
+            </p>
+          )}
+          {playlistReady && inspected && !inspectLoading && (
+            <div style={{ display: 'flex', gap: 12, alignItems: 'center' }}>
+              {inspected.imageUrl && (
+                <img
+                  src={inspected.imageUrl}
+                  alt=""
+                  style={{ width: 64, height: 64, borderRadius: 8, objectFit: 'cover' }}
+                />
+              )}
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 2, minWidth: 0 }}>
+                <span className="title-md" style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                  {inspected.name}
+                </span>
+                <span className="body-sm">
+                  {t('playlistSummary', {
+                    playable: inspected.playableCount,
+                    total: inspected.totalTracks,
+                  })}
+                </span>
+              </div>
+            </div>
+          )}
+          <p className="field__hint">{t('playlistHint')}</p>
         </section>
 
         <section className="settings-card">
@@ -215,11 +512,17 @@ export function HostSetupPage() {
           variant="primary"
           withArrow
           onClick={handleSubmit}
-          disabled={!nicknameValid || !playlistValid || createRoom.isPending}
+          disabled={!nicknameValid || !spotifyReady || !playlistReady || createRoom.isPending}
         >
           {createRoom.isPending ? t('creatingRoom') : t('createRoom')}
         </Button>
-        <p className="helper">{t('helper')}</p>
+        <p className="helper">
+          {!status?.connected
+            ? t('connectToHost')
+            : !status.premium
+              ? t('premiumRequired')
+              : t('helper')}
+        </p>
       </div>
       <HomeIndicator />
     </div>

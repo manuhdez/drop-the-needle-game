@@ -178,6 +178,22 @@
     "timeRemaining": "Time remaining",
     "timeLeft": "Time left",
     "mysterySong": "Mystery song",
-    "clipLength": "{{seconds}} SEC CLIP"
+    "clipLength": "{{seconds}} SEC CLIP",
+    "pending": "WAITING FOR MUSIC"
+  },
+  "hostControls": {
+    "title": "HOST PLAYBACK",
+    "deviceReady": "Device ready",
+    "deviceWait": "Connecting…",
+    "deviceError": "Playback error",
+    "statusPending": "Waiting for playback to start…",
+    "statusPlaying": "Listen {{index}} of {{max}} playing",
+    "statusEnded": "Listen {{index}} of {{max}} finished",
+    "nextListen": "Play next listen",
+    "starting": "Starting…",
+    "hintWait": "The next listen unlocks when this clip ends.",
+    "hintNoMore": "All listens for this track have been used.",
+    "hintTime": "Not enough placement time remains.",
+    "hintReady": "Play a fresh 10-second segment of the same song."
   }
 }

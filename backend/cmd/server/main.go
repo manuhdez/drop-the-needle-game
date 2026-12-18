@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 
@@ -15,9 +16,12 @@ import (
 
 	"drop-the-needle/backend/internal/game"
 	apihttp "drop-the-needle/backend/internal/http"
+	"drop-the-needle/backend/internal/spotify"
 )
 
 func main() {
+	loadDotEnv()
+
 	port := os.Getenv("PORT")
 	if port == "" {
 		port = "8080"
@@ -26,11 +30,23 @@ func main() {
 	e := echo.New()
 	e.HideBanner = true
 	e.Use(middleware.Recover())
-	e.Use(middleware.CORS())
-	e.Use(middleware.Logger())
+	// Log only the path (never query strings, which can contain OAuth codes).
+	e.Use(func(next echo.HandlerFunc) echo.HandlerFunc {
+		return func(c echo.Context) error {
+			start := time.Now()
+			err := next(c)
+			log.Printf("%s %s -> %d (%s)", c.Request().Method, c.Request().URL.Path, c.Response().Status, time.Since(start).Round(time.Millisecond))
+			return err
+		}
+	})
 
-	engine := game.NewEngine()
-	apihttp.NewServer(engine).Register(e)
+	spotifyService := spotify.NewService(spotify.ConfigFromEnv())
+	cfg := spotifyService.Config()
+	if strings.TrimSpace(cfg.ClientID) == "" || strings.TrimSpace(cfg.ClientSecret) == "" {
+		log.Printf("warning: SPOTIFY_CLIENT_ID / SPOTIFY_CLIENT_SECRET are not set; Spotify login, playlist inspection, and room creation are unavailable")
+	}
+	engine := game.NewEngine(spotifyService)
+	apihttp.NewServer(engine, spotifyService).Register(e)
 
 	server := &http.Server{
 		Addr:              ":" + port,

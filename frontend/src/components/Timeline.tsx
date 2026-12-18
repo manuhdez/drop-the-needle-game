@@ -11,10 +11,12 @@ export function TimelineCard({
   return (
     <div className={`timeline-card timeline-card--${state}`}>
       <span className="timeline-card__year">{card.year}</span>
-      <span className="timeline-card__song">
-        <span className="timeline-card__title">{card.title}</span>
-        <span className="timeline-card__artist">{card.artist}</span>
-      </span>
+      {!card.isStarting && (card.title || card.artist) && (
+        <span className="timeline-card__song">
+          <span className="timeline-card__title">{card.title}</span>
+          <span className="timeline-card__artist">{card.artist}</span>
+        </span>
+      )}
     </div>
   );
 }

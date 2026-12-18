@@ -9,9 +9,11 @@ import {
   TokenChip,
 } from '../../components/ui';
 import { MysteryPlayer } from '../../components/MysteryPlayer';
+import { HostControls } from '../../components/HostControls';
 import { Timeline } from '../../components/Timeline';
 import { errorMessage } from '../../lib/api';
 import { useMoveToPlace, useSkipSong } from '../../lib/queries';
+import { useSpotifyPlayer } from '../../spotify/SpotifyPlayerProvider';
 import type { RoomSnapshot } from '../../types/game';
 
 export function TurnListenPage({
@@ -26,13 +28,20 @@ export function TurnListenPage({
   const turn = snapshot.turn;
   const moveToPlace = useMoveToPlace();
   const skipSong = useSkipSong();
+  const spotifyPlayer = useSpotifyPlayer();
   if (!viewer || !turn) return null;
 
   const target = snapshot.config.targetCards;
 
   const skip = () => {
     if (skipSong.isPending) return;
+    void spotifyPlayer.pause();
     skipSong.mutate({ code: snapshot.code, playerId: viewerId });
+  };
+
+  const handleMoveToPlace = () => {
+    void spotifyPlayer.pause();
+    moveToPlace.mutate({ code: snapshot.code, playerId: viewerId });
   };
 
   return (
@@ -55,10 +64,14 @@ export function TurnListenPage({
         <MysteryPlayer
           listenIndex={turn.listenIndex}
           maxListens={turn.maxListens}
+          listenStatus={turn.listenStatus}
           listenEndsAt={turn.listenEndsAt}
           timerDeadline={turn.timerDeadline}
           clipDurationSec={turn.clipDurationSec}
+          serverNow={snapshot.serverNow}
         />
+
+        {viewer.isHost && <HostControls snapshot={snapshot} viewerId={viewerId} />}
 
         <section className="token-hint">
           <TokenChip tokens={viewer.tokens} />
@@ -86,7 +99,7 @@ export function TurnListenPage({
           variant="primary"
           withArrow
           disabled={moveToPlace.isPending}
-          onClick={() => moveToPlace.mutate({ code: snapshot.code, playerId: viewerId })}
+          onClick={handleMoveToPlace}
         >
           {moveToPlace.isPending ? t('listen.opening') : t('listen.place')}
         </Button>

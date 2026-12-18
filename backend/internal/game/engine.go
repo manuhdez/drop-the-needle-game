@@ -1,7 +1,9 @@
 package game
 
 import (
+	"context"
 	"crypto/rand"
+	"fmt"
 	"math/big"
 	"regexp"
 	"sort"
@@ -19,17 +21,19 @@ const (
 	maxTokens       = 5
 	maxListens      = 3
 	clipDurationSec = 10
+	clipDurationMs  = clipDurationSec * 1000
 )
 
-var playlistPattern = regexp.MustCompile(`spotify\.com/playlist/|spotify:playlist:`)
+var playlistPattern = regexp.MustCompile(`spotify\.com\/playlist\/|spotify:playlist:`)
 
 type Engine struct {
-	mu    sync.Mutex
-	rooms map[string]*room
+	mu        sync.Mutex
+	rooms     map[string]*room
+	playlists PlaylistProvider
 }
 
-func NewEngine() *Engine {
-	return &Engine{rooms: map[string]*room{}}
+func NewEngine(playlists PlaylistProvider) *Engine {
+	return &Engine{rooms: map[string]*room{}, playlists: playlists}
 }
 
 type player struct {
@@ -50,33 +54,47 @@ type placement struct {
 	NameBonus bool
 }
 
+type TurnSegment struct {
+	StartMs    int `json:"startMs"`
+	DurationMs int `json:"durationMs"`
+}
+
 type turn struct {
-	Track         Track
-	ListenIndex   int
-	ListenEndsAt  int64
-	TimerDeadline *int64
-	Placement     *placement
+	ID              string
+	Track           Track
+	ListenIndex     int
+	ListenStatus    ListenStatus
+	ListenStartedAt int64
+	ListenEndsAt    int64
+	TimerDeadline   *int64
+	CurrentSegment  TurnSegment
+	Segments        []TurnSegment
+	Placement       *placement
 }
 
 type room struct {
-	Code             string
-	HostID           string
-	Config           GameConfig
-	Phase            RoomPhase
-	Players          []*player
-	TurnOrder        []string
-	ActiveIndex      int
-	TurnNumber       int
-	Deck             []Track
-	Turn             *turn
-	RevealState      *RevealView
-	PendingWinnerIDs []string
-	WinnerIDs        []string
-	EndReason        *string
-	LastActivity     int64
+	Code              string
+	HostID            string
+	HostSpotifyUserID string
+	Config            GameConfig
+	Phase             RoomPhase
+	Players           []*player
+	TurnOrder         []string
+	ActiveIndex       int
+	TurnNumber        int
+	Tracks            []Track
+	Deck              []Track
+	Turn              *turn
+	RevealState       *RevealView
+	PendingWinnerIDs  []string
+	WinnerIDs         []string
+	EndReason         *string
+	HostDeviceID      string
+	LastActivity      int64
+	stopper           PlaybackStopper
 }
 
-func nowMS() int64 {
+var nowMS = func() int64 {
 	return time.Now().UnixMilli()
 }
 
@@ -120,6 +138,17 @@ func shuffle[T any](items []T) []T {
 	return arr
 }
 
+func randomInt(max int) int {
+	if max <= 0 {
+		return 0
+	}
+	n, err := rand.Int(rand.Reader, big.NewInt(int64(max)))
+	if err != nil {
+		return 0
+	}
+	return int(n.Int64())
+}
+
 func normalize(value string) string {
 	decomposed := norm.NFD.String(value)
 	var b strings.Builder
@@ -158,31 +187,8 @@ func validateNickname(nickname string) (string, error) {
 	return trimmed, nil
 }
 
-func canonicalPlaylistURL(raw string) string {
-	trimmed := strings.TrimSpace(raw)
-	if idx := strings.Index(trimmed, "?"); idx >= 0 {
-		trimmed = trimmed[:idx]
-	}
-	return strings.TrimRight(trimmed, "/")
-}
-
-func playlistNameFromURL(url string) string {
-	if !playlistPattern.MatchString(url) {
-		return ""
-	}
-	canonical := canonicalPlaylistURL(url)
-	for _, playlist := range DefaultPlaylists {
-		if canonical == canonicalPlaylistURL(playlist.URL) {
-			return playlist.Name
-		}
-	}
-	return "Indie & Synth Classics"
-}
-
 func DefaultPlaylistsCopy() []DefaultPlaylist {
-	out := make([]DefaultPlaylist, len(DefaultPlaylists))
-	copy(out, DefaultPlaylists)
-	return out
+	return defaultPlaylists()
 }
 
 func isCorrectGap(timeline []TimelineCard, gapIndex, year int) bool {
@@ -227,13 +233,6 @@ func (r *room) playerByID(playerID string) *player {
 	return nil
 }
 
-func (r *room) playerName(playerID string) string {
-	if p := r.playerByID(playerID); p != nil {
-		return p.Nickname
-	}
-	return "Player"
-}
-
 func (r *room) competingPlayers() []*player {
 	out := make([]*player, 0, len(r.TurnOrder))
 	for _, id := range r.TurnOrder {
@@ -268,34 +267,54 @@ func insertCard(p *player, track Track, isStarting bool) TimelineCard {
 	return card
 }
 
+func insertStartingCard(p *player, year int) {
+	p.Timeline = append(p.Timeline, TimelineCard{
+		ID:         uid("card"),
+		Year:       year,
+		IsStarting: true,
+	})
+	sort.SliceStable(p.Timeline, func(i, j int) bool {
+		return p.Timeline[i].Year < p.Timeline[j].Year
+	})
+}
+
+func distinctYears(tracks []Track) []int {
+	seen := map[int]bool{}
+	years := make([]int, 0, len(tracks))
+	for _, t := range tracks {
+		if t.Year > 0 && !seen[t.Year] {
+			seen[t.Year] = true
+			years = append(years, t.Year)
+		}
+	}
+	sort.Ints(years)
+	return years
+}
+
 func dealStartingCards(r *room) {
-	deck := shuffle(defaultTracks)
-	usedYears := map[int]bool{}
+	r.Deck = shuffle(r.Tracks)
+	years := distinctYears(r.Tracks)
+	yearPool := shuffle(years)
+	yearIndex := 0
 	for _, p := range r.Players {
 		p.Timeline = []TimelineCard{}
 		p.Tokens = startingTokens
 		if !p.Competing {
 			continue
 		}
-		index := -1
-		for i, t := range deck {
-			if !usedYears[t.Year] {
-				index = i
-				break
-			}
-		}
-		if index == -1 {
-			index = 0
-		}
-		if len(deck) == 0 {
+		if len(years) == 0 {
 			continue
 		}
-		track := deck[index]
-		deck = append(deck[:index], deck[index+1:]...)
-		usedYears[track.Year] = true
-		insertCard(p, track, true)
+		var year int
+		if yearIndex < len(yearPool) {
+			year = yearPool[yearIndex]
+			yearIndex++
+		} else {
+			year = years[randomInt(len(years))]
+		}
+		// Starting cards show only the year and are not drawn from the deck.
+		insertStartingCard(p, year)
 	}
-	r.Deck = deck
 	r.Turn = nil
 	r.RevealState = nil
 	r.WinnerIDs = []string{}
@@ -333,7 +352,87 @@ func dealStartingCards(r *room) {
 	}
 }
 
+func clipDuration(track Track) int {
+	if track.DurationMs > 0 && track.DurationMs < clipDurationMs {
+		return track.DurationMs
+	}
+	return clipDurationMs
+}
+
+// chooseSegment picks a random clip length <= 10s. It prefers a segment that
+// does not overlap any previously used segment, then any unused start offset.
+func chooseSegment(track Track, used []TurnSegment) TurnSegment {
+	clip := clipDuration(track)
+	duration := track.DurationMs
+	if clip <= 0 {
+		clip = clipDurationMs
+	}
+	if duration < clip || duration <= 0 {
+		return TurnSegment{StartMs: 0, DurationMs: clip}
+	}
+	maxStart := duration - clip
+	if maxStart <= 0 {
+		return TurnSegment{StartMs: 0, DurationMs: clip}
+	}
+
+	// Build intervals of start positions [lo, hi] that do not overlap used clips.
+	sorted := append([]TurnSegment(nil), used...)
+	sort.Slice(sorted, func(i, j int) bool { return sorted[i].StartMs < sorted[j].StartMs })
+	type interval struct{ lo, hi int }
+	free := make([]interval, 0, len(sorted)+1)
+	cursor := 0
+	for _, seg := range sorted {
+		if seg.DurationMs <= 0 {
+			continue
+		}
+		hi := seg.StartMs - clip
+		if cursor <= hi {
+			free = append(free, interval{cursor, hi})
+		}
+		if end := seg.StartMs + seg.DurationMs; end > cursor {
+			cursor = end
+		}
+	}
+	if cursor <= maxStart {
+		free = append(free, interval{cursor, maxStart})
+	}
+	total := 0
+	for _, iv := range free {
+		total += iv.hi - iv.lo + 1
+	}
+	if total > 0 {
+		pick := randomInt(total)
+		for _, iv := range free {
+			size := iv.hi - iv.lo + 1
+			if pick < size {
+				return TurnSegment{StartMs: iv.lo + pick, DurationMs: clip}
+			}
+			pick -= size
+		}
+	}
+
+	// Short track: no non-overlapping position is left. Pick an unused start.
+	usedStarts := map[int]bool{}
+	for _, seg := range used {
+		usedStarts[seg.StartMs] = true
+	}
+	for start := maxStart; start >= 0; start-- {
+		if !usedStarts[start] {
+			return TurnSegment{StartMs: start, DurationMs: clip}
+		}
+	}
+	return TurnSegment{StartMs: -1, DurationMs: clip}
+}
+
+func (r *room) stopPlayback() {
+	if r == nil || r.stopper == nil || r.HostSpotifyUserID == "" || r.HostDeviceID == "" {
+		return
+	}
+	go r.stopper.StopHostPlayback(r.HostSpotifyUserID, r.HostDeviceID)
+}
+
 func endGameByDeck(r *room) {
+	r.stopPlayback()
 	players := r.competingPlayers()
 	maxCards := 0
 	for _, p := range players {
@@ -363,16 +462,19 @@ func (r *room) startTurn() {
 	r.Deck = r.Deck[1:]
 	now := nowMS()
 	clearRoundHighlights(r)
-	var timerDeadline *int64
-	if r.Config.PlacementTimerSec != nil {
-		deadline := now + int64(*r.Config.PlacementTimerSec)*1000
-		timerDeadline = &deadline
+	segment := TurnSegment{StartMs: 0, DurationMs: clipDuration(track)}
+	if segment.DurationMs <= 0 {
+		segment.DurationMs = clipDurationMs
 	}
 	r.Turn = &turn{
-		Track:         track,
-		ListenIndex:   1,
-		ListenEndsAt:  now + clipDurationSec*1000,
-		TimerDeadline: timerDeadline,
+		ID:             uid("turn"),
+		Track:          track,
+		ListenIndex:    1,
+		ListenStatus:   ListenPending,
+		CurrentSegment: segment,
+		Segments:       []TurnSegment{segment},
+		// TimerDeadline starts only after the host confirms listen 1 is playing.
+		TimerDeadline: nil,
 	}
 	r.Phase = PhaseListen
 	r.RevealState = nil
@@ -444,14 +546,22 @@ func (r *room) finalizeReveal(timeout bool) {
 	}
 	r.PendingWinnerIDs = pendingWinners
 	r.Turn = nil
+	r.stopPlayback()
 	r.Phase = PhaseReveal
 	r.LastActivity = nowMS()
 }
 
 func (r *room) tick() {
 	now := nowMS()
-	if (r.Phase == PhaseListen || r.Phase == PhasePlace) && r.Turn != nil && r.Turn.TimerDeadline != nil && now >= *r.Turn.TimerDeadline {
-		r.finalizeReveal(true)
+	if r.Turn != nil && (r.Phase == PhaseListen || r.Phase == PhasePlace) {
+		if r.Turn.ListenStatus == ListenPlaying && now >= r.Turn.ListenEndsAt {
+			if r.Turn.ListenEndsAt > 0 {
+				r.Turn.ListenStatus = ListenEnded
+			}
+		}
+		if r.Turn.TimerDeadline != nil && now >= *r.Turn.TimerDeadline {
+			r.finalizeReveal(true)
+		}
 	}
 }
 
@@ -471,7 +581,7 @@ func toPlayerView(p *player) PlayerView {
 	}
 }
 
-func (r *room) snapshot(viewerID *string) RoomSnapshot {
+func (r *room) snapshot(viewerID *string, hostVerified bool) RoomSnapshot {
 	var activePlayerID *string
 	if len(r.TurnOrder) > 0 && r.Phase != PhaseEnded && r.Phase != PhaseLobby {
 		id := r.TurnOrder[r.ActiveIndex%len(r.TurnOrder)]
@@ -499,15 +609,30 @@ func (r *room) snapshot(viewerID *string) RoomSnapshot {
 			deadline := *r.Turn.TimerDeadline
 			timerDeadline = &deadline
 		}
+		var hostPlayback *HostPlaybackView
+		if hostVerified && r.HostID != "" && (r.Phase == PhaseListen || r.Phase == PhasePlace) {
+			hostPlayback = &HostPlaybackView{
+				TurnID:       r.Turn.ID,
+				ListenIndex:  r.Turn.ListenIndex,
+				TrackURI:     r.Turn.Track.URI,
+				PositionMs:   r.Turn.CurrentSegment.StartMs,
+				DurationMs:   r.Turn.CurrentSegment.DurationMs,
+				ListenStatus: r.Turn.ListenStatus,
+				ListenEndsAt: r.Turn.ListenEndsAt,
+			}
+		}
 		turnView = &TurnView{
+			ID:                r.Turn.ID,
 			ListenIndex:       r.Turn.ListenIndex,
 			MaxListens:        maxListens,
+			ListenStatus:      r.Turn.ListenStatus,
 			ListenEndsAt:      r.Turn.ListenEndsAt,
 			TimerDeadline:     timerDeadline,
 			ClipDurationSec:   clipDurationSec,
 			PlacementGap:      placementGap,
 			Challenges:        []TurnChallengeView{},
 			DeclinedPlayerIDs: []string{},
+			HostPlayback:      hostPlayback,
 		}
 	}
 
@@ -554,17 +679,33 @@ func copyPtr[T any](value *T) *T {
 }
 
 func (e *Engine) CreateRoom(input CreateRoomInput) (CreateRoomResult, error) {
-	e.mu.Lock()
-	defer e.mu.Unlock()
-
 	nickname, err := validateNickname(input.Nickname)
 	if err != nil {
 		return CreateRoomResult{}, err
 	}
-	playlistName := playlistNameFromURL(input.Config.PlaylistURL)
-	if playlistName == "" {
+	if strings.TrimSpace(input.HostSpotifyUserID) == "" {
+		return CreateRoomResult{}, newError("spotify_auth_required", "Connect your Spotify account first.")
+	}
+	if !playlistPattern.MatchString(input.Config.PlaylistURL) {
 		return CreateRoomResult{}, newError("invalid_playlist", "Paste a public Spotify playlist link to continue.")
 	}
+	if e.playlists == nil {
+		return CreateRoomResult{}, newError("spotify_unavailable", "Spotify is not configured.")
+	}
+	playlist, err := e.playlists.FetchPlaylist(context.Background(), input.Config.PlaylistURL)
+	if err != nil {
+		return CreateRoomResult{}, err
+	}
+	if len(playlist.Tracks) < 20 {
+		return CreateRoomResult{}, newError(
+			"playlist_too_small",
+			fmt.Sprintf("Playlist has %d playable tracks; at least 20 are needed.", len(playlist.Tracks)),
+		)
+	}
+
+	e.mu.Lock()
+	defer e.mu.Unlock()
+
 	code := randomCode(e.rooms)
 	host := &player{
 		ID:        uid("p"),
@@ -582,20 +723,31 @@ func (e *Engine) CreateRoom(input CreateRoomInput) (CreateRoomResult, error) {
 		PlacementTimerSec: copyPtr(input.Config.PlacementTimerSec),
 		PlayMode:          input.Config.PlayMode,
 		GameMode:          input.Config.GameMode,
-		PlaylistName:      playlistName,
-		PlaylistURL:       input.Config.PlaylistURL,
-		DeckSize:          len(defaultTracks),
+		PlaylistName:      playlist.Name,
+		PlaylistURL:       playlist.URL,
+		PlaylistImageURL:  playlist.ImageURL,
+		DeckSize:          len(playlist.Tracks),
+	}
+	if config.PlaylistURL == "" {
+		config.PlaylistURL = input.Config.PlaylistURL
+	}
+	var stopper PlaybackStopper
+	if candidate, ok := e.playlists.(PlaybackStopper); ok {
+		stopper = candidate
 	}
 	r := &room{
-		Code:         code,
-		HostID:       host.ID,
-		Config:       config,
-		Phase:        PhaseLobby,
-		Players:      players,
-		TurnOrder:    []string{},
-		TurnNumber:   1,
-		Deck:         []Track{},
-		LastActivity: nowMS(),
+		Code:              code,
+		HostID:            host.ID,
+		HostSpotifyUserID: input.HostSpotifyUserID,
+		Config:            config,
+		Phase:             PhaseLobby,
+		Players:           players,
+		TurnOrder:         []string{},
+		TurnNumber:        1,
+		Tracks:            append([]Track(nil), playlist.Tracks...),
+		Deck:              []Track{},
+		LastActivity:      nowMS(),
+		stopper:           stopper,
 	}
 	e.rooms[code] = r
 	return CreateRoomResult{Code: code, PlayerID: host.ID}, nil
@@ -643,7 +795,7 @@ func (e *Engine) JoinRoom(input JoinRoomInput) (JoinRoomResult, error) {
 	return JoinRoomResult{Code: r.Code, PlayerID: p.ID}, nil
 }
 
-func (e *Engine) GetRoom(code string, viewerID *string) (RoomSnapshot, error) {
+func (e *Engine) GetRoom(code string, viewerID *string, hostVerified bool) (RoomSnapshot, error) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 
@@ -652,10 +804,23 @@ func (e *Engine) GetRoom(code string, viewerID *string) (RoomSnapshot, error) {
 		return RoomSnapshot{}, err
 	}
 	r.tick()
-	return r.snapshot(copyPtr(viewerID)), nil
+	return r.snapshot(copyPtr(viewerID), hostVerified), nil
 }
 
-func (e *Engine) mutate(code string, playerID string, fn func(r *room, p *player) error) (RoomSnapshot, error) {
+func (e *Engine) IsHost(code, spotifyUserID string) bool {
+	if spotifyUserID == "" {
+		return false
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	r, err := e.getRoomLocked(code)
+	if err != nil {
+		return false
+	}
+	return r.HostSpotifyUserID == spotifyUserID
+}
+
+func (e *Engine) mutate(code, playerID string, hostVerified bool, fn func(r *room, p *player) error) (RoomSnapshot, error) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 
@@ -673,11 +838,11 @@ func (e *Engine) mutate(code string, playerID string, fn func(r *room, p *player
 	}
 	r.LastActivity = nowMS()
 	viewerID := p.ID
-	return r.snapshot(&viewerID), nil
+	return r.snapshot(&viewerID, hostVerified && p.IsHost), nil
 }
 
 func (e *Engine) StartGame(input RoomActionInput) (RoomSnapshot, error) {
-	return e.mutate(input.Code, input.PlayerID, func(r *room, p *player) error {
+	return e.mutate(input.Code, input.PlayerID, input.HostVerified, func(r *room, p *player) error {
 		if !p.IsHost {
 			return newError("host_only", "Only the host can start the game.")
 		}
@@ -700,7 +865,7 @@ func (e *Engine) StartGame(input RoomActionInput) (RoomSnapshot, error) {
 }
 
 func (e *Engine) ReadyPlayer(input RoomActionInput) (RoomSnapshot, error) {
-	return e.mutate(input.Code, input.PlayerID, func(r *room, p *player) error {
+	return e.mutate(input.Code, input.PlayerID, input.HostVerified, func(r *room, p *player) error {
 		if r.Phase != PhaseStarting {
 			return newError("invalid_phase", "Not in the deal phase.")
 		}
@@ -723,20 +888,21 @@ func (e *Engine) ReadyPlayer(input RoomActionInput) (RoomSnapshot, error) {
 }
 
 func (e *Engine) MoveToPlace(input RoomActionInput) (RoomSnapshot, error) {
-	return e.mutate(input.Code, input.PlayerID, func(r *room, p *player) error {
-		if r.Phase != PhaseListen {
+	return e.mutate(input.Code, input.PlayerID, input.HostVerified, func(r *room, p *player) error {
+		if r.Phase != PhaseListen || r.Turn == nil {
 			return newError("invalid_phase", "Not in listening phase.")
 		}
 		if len(r.TurnOrder) == 0 || r.TurnOrder[r.ActiveIndex%len(r.TurnOrder)] != p.ID {
 			return newError("not_active_player", "It is not your turn.")
 		}
+		r.stopPlayback()
 		r.Phase = PhasePlace
 		return nil
 	})
 }
 
 func (e *Engine) SubmitPlacement(input SubmitPlacementInput) (RoomSnapshot, error) {
-	return e.mutate(input.Code, input.PlayerID, func(r *room, p *player) error {
+	return e.mutate(input.Code, input.PlayerID, input.HostVerified, func(r *room, p *player) error {
 		if r.Phase != PhasePlace || r.Turn == nil {
 			return newError("invalid_phase", "Not in placing phase.")
 		}
@@ -762,7 +928,7 @@ func (e *Engine) SubmitPlacement(input SubmitPlacementInput) (RoomSnapshot, erro
 }
 
 func (e *Engine) AdvanceFromReveal(input RoomActionInput) (RoomSnapshot, error) {
-	return e.mutate(input.Code, input.PlayerID, func(r *room, p *player) error {
+	return e.mutate(input.Code, input.PlayerID, input.HostVerified, func(r *room, p *player) error {
 		if !p.IsHost {
 			return newError("host_only", "Only the host can advance from the reveal.")
 		}
@@ -783,7 +949,7 @@ func (e *Engine) AdvanceFromReveal(input RoomActionInput) (RoomSnapshot, error) 
 }
 
 func (e *Engine) NextTurn(input RoomActionInput) (RoomSnapshot, error) {
-	return e.mutate(input.Code, input.PlayerID, func(r *room, p *player) error {
+	return e.mutate(input.Code, input.PlayerID, input.HostVerified, func(r *room, p *player) error {
 		if !p.IsHost {
 			return newError("host_only", "Only the host can start the next turn.")
 		}
@@ -811,7 +977,7 @@ func (e *Engine) NextTurn(input RoomActionInput) (RoomSnapshot, error) {
 }
 
 func (e *Engine) SkipSong(input RoomActionInput) (RoomSnapshot, error) {
-	return e.mutate(input.Code, input.PlayerID, func(r *room, p *player) error {
+	return e.mutate(input.Code, input.PlayerID, input.HostVerified, func(r *room, p *player) error {
 		if r.Phase != PhaseListen || r.Turn == nil {
 			return newError("invalid_phase", "You can only skip while listening.")
 		}
@@ -825,18 +991,20 @@ func (e *Engine) SkipSong(input RoomActionInput) (RoomSnapshot, error) {
 			return newError("deck_empty", "No songs left in the deck.")
 		}
 		p.Tokens--
+		r.stopPlayback()
 		track := r.Deck[0]
 		r.Deck = r.Deck[1:]
-		now := nowMS()
-		r.Turn.Track = track
-		r.Turn.ListenIndex = 1
-		r.Turn.ListenEndsAt = now + clipDurationSec*1000
-		if r.Config.PlacementTimerSec != nil {
-			deadline := now + int64(*r.Config.PlacementTimerSec)*1000
-			r.Turn.TimerDeadline = &deadline
-		} else {
-			r.Turn.TimerDeadline = nil
+		segment := TurnSegment{StartMs: 0, DurationMs: clipDuration(track)}
+		r.Turn = &turn{
+			ID:             uid("turn"),
+			Track:          track,
+			ListenIndex:    1,
+			ListenStatus:   ListenPending,
+			CurrentSegment: segment,
+			Segments:       []TurnSegment{segment},
 		}
+		r.Phase = PhaseListen
+		r.RevealState = nil
 		return nil
 	})
 }
@@ -879,14 +1047,15 @@ func (e *Engine) BuyCard(input RoomActionInput) (BuyCardResult, error) {
 		r.EndReason = &reason
 		r.Phase = PhaseEnded
 		r.Turn = nil
+		r.stopPlayback()
 	}
 	r.LastActivity = nowMS()
 	viewerID := p.ID
-	return BuyCardResult{Card: card, Snapshot: r.snapshot(&viewerID)}, nil
+	return BuyCardResult{Card: card, Snapshot: r.snapshot(&viewerID, input.HostVerified && p.IsHost)}, nil
 }
 
 func (e *Engine) PlayAgain(input RoomActionInput) (RoomSnapshot, error) {
-	return e.mutate(input.Code, input.PlayerID, func(r *room, p *player) error {
+	return e.mutate(input.Code, input.PlayerID, input.HostVerified, func(r *room, p *player) error {
 		if !p.IsHost {
 			return newError("host_only", "Only the host can restart.")
 		}
@@ -900,10 +1069,11 @@ func (e *Engine) PlayAgain(input RoomActionInput) (RoomSnapshot, error) {
 }
 
 func (e *Engine) BackToLobby(input RoomActionInput) (RoomSnapshot, error) {
-	return e.mutate(input.Code, input.PlayerID, func(r *room, p *player) error {
+	return e.mutate(input.Code, input.PlayerID, input.HostVerified, func(r *room, p *player) error {
 		if !p.IsHost {
 			return newError("host_only", "Only the host can return to lobby.")
 		}
+		r.stopPlayback()
 		r.Phase = PhaseLobby
 		r.Turn = nil
 		r.RevealState = nil
@@ -936,6 +1106,7 @@ func (e *Engine) LeaveRoom(input RoomActionInput) error {
 		return err
 	}
 	if p.IsHost {
+		r.stopPlayback()
 		delete(e.rooms, r.Code)
 		return nil
 	}
@@ -961,10 +1132,184 @@ func (e *Engine) LeaveRoom(input RoomActionInput) error {
 			r.EndReason = &reason
 			r.Phase = PhaseEnded
 			r.Turn = nil
+			r.stopPlayback()
 		} else if len(r.TurnOrder) > 0 {
 			r.ActiveIndex = r.ActiveIndex % len(r.TurnOrder)
 		}
 	}
 	r.LastActivity = nowMS()
 	return nil
+}
+
+// RegisterDevice stores the host browser's Web Playback SDK device ID.
+func (e *Engine) RegisterDevice(code, playerID, deviceID string) error {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	r, err := e.getRoomLocked(code)
+	if err != nil {
+		return err
+	}
+	p, err := r.getPlayer(playerID)
+	if err != nil {
+		return err
+	}
+	if !p.IsHost {
+		return newError("host_only", "Only the host can register a playback device.")
+	}
+	r.HostDeviceID = strings.TrimSpace(deviceID)
+	return nil
+}
+
+// HostPlaybackDevice returns the currently registered device for the host player.
+func (e *Engine) HostPlaybackDevice(code, playerID string) (string, error) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	r, err := e.getRoomLocked(code)
+	if err != nil {
+		return "", err
+	}
+	p, err := r.getPlayer(playerID)
+	if err != nil {
+		return "", err
+	}
+	if !p.IsHost {
+		return "", newError("host_only", "Only the host can control playback.")
+	}
+	deviceID := strings.TrimSpace(r.HostDeviceID)
+	if deviceID == "" {
+		return "", newError("playback_failed", "No Spotify device is ready.")
+	}
+	return deviceID, nil
+}
+
+// PlaybackTarget returns the server-selected current segment for the host.
+func (e *Engine) PlaybackTarget(code, turnID string, listenIndex int) (HostPlaybackView, error) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	r, err := e.getRoomLocked(code)
+	if err != nil {
+		return HostPlaybackView{}, err
+	}
+	r.tick()
+	if r.Turn == nil || (r.Phase != PhaseListen && r.Phase != PhasePlace) {
+		return HostPlaybackView{}, newError("invalid_phase", "There is no active playback.")
+	}
+	if r.Turn.ID != turnID || r.Turn.ListenIndex != listenIndex {
+		return HostPlaybackView{}, newError("invalid_phase", "That listen is no longer current.")
+	}
+	return HostPlaybackView{
+		TurnID:       r.Turn.ID,
+		ListenIndex:  r.Turn.ListenIndex,
+		TrackURI:     r.Turn.Track.URI,
+		PositionMs:   r.Turn.CurrentSegment.StartMs,
+		DurationMs:   r.Turn.CurrentSegment.DurationMs,
+		ListenStatus: r.Turn.ListenStatus,
+		ListenEndsAt: r.Turn.ListenEndsAt,
+	}, nil
+}
+
+func (e *Engine) MarkPlaybackStarted(input PlaybackInput) (RoomSnapshot, error) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	r, err := e.getRoomLocked(input.Code)
+	if err != nil {
+		return RoomSnapshot{}, err
+	}
+	p, err := r.getPlayer(input.PlayerID)
+	if err != nil {
+		return RoomSnapshot{}, err
+	}
+	if !p.IsHost {
+		return RoomSnapshot{}, newError("host_only", "Only the host can confirm playback.")
+	}
+	r.tick()
+	if r.Turn == nil || r.Turn.ID != input.TurnID || r.Turn.ListenIndex != input.ListenIndex {
+		return RoomSnapshot{}, newError("invalid_phase", "That listen is no longer current.")
+	}
+	if r.Turn.ListenStatus != ListenPending {
+		// Idempotent replay of the confirmation is harmless.
+		return r.snapshot(&p.ID, true), nil
+	}
+	now := nowMS()
+	r.Turn.ListenStatus = ListenPlaying
+	r.Turn.ListenStartedAt = now
+	r.Turn.ListenEndsAt = now + int64(r.Turn.CurrentSegment.DurationMs)
+	if input.ListenIndex == 1 && r.Config.PlacementTimerSec != nil {
+		deadline := now + int64(*r.Config.PlacementTimerSec)*1000
+		r.Turn.TimerDeadline = &deadline
+	}
+	r.LastActivity = now
+	return r.snapshot(&p.ID, true), nil
+}
+
+func (e *Engine) MarkPlaybackFailed(input PlaybackInput) (RoomSnapshot, error) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	r, err := e.getRoomLocked(input.Code)
+	if err != nil {
+		return RoomSnapshot{}, err
+	}
+	p, err := r.getPlayer(input.PlayerID)
+	if err != nil {
+		return RoomSnapshot{}, err
+	}
+	if !p.IsHost {
+		return RoomSnapshot{}, newError("host_only", "Only the host can report playback failure.")
+	}
+	r.tick()
+	if r.Turn == nil || r.Turn.ID != input.TurnID || r.Turn.ListenIndex != input.ListenIndex {
+		return RoomSnapshot{}, newError("invalid_phase", "That listen is no longer current.")
+	}
+	// Playback failure voids the turn unseen and without penalty, then moves on.
+	r.stopPlayback()
+	r.Turn = nil
+	r.RevealState = nil
+	r.LastActivity = nowMS()
+	if len(r.TurnOrder) == 0 {
+		return RoomSnapshot{}, newError("invalid_phase", "No players in turn order.")
+	}
+	r.startTurn()
+	return r.snapshot(&p.ID, true), nil
+}
+
+func (e *Engine) NextListen(input RoomActionInput) (RoomSnapshot, error) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	r, err := e.getRoomLocked(input.Code)
+	if err != nil {
+		return RoomSnapshot{}, err
+	}
+	p, err := r.getPlayer(input.PlayerID)
+	if err != nil {
+		return RoomSnapshot{}, err
+	}
+	if !p.IsHost {
+		return RoomSnapshot{}, newError("host_only", "Only the host can start the next listen.")
+	}
+	r.tick()
+	if r.Turn == nil || (r.Phase != PhaseListen && r.Phase != PhasePlace) {
+		return RoomSnapshot{}, newError("invalid_phase", "There is no active turn.")
+	}
+	if r.Turn.ListenIndex >= maxListens {
+		return RoomSnapshot{}, newError("invalid_phase", "No listens remaining for this track.")
+	}
+	if r.Turn.ListenStatus == ListenPending || r.Turn.ListenStatus == ListenPlaying {
+		return RoomSnapshot{}, newError("invalid_phase", "Wait for the current listen to finish.")
+	}
+	now := nowMS()
+	if r.Turn.TimerDeadline != nil && *r.Turn.TimerDeadline-now < clipDurationMs {
+		return RoomSnapshot{}, newError("invalid_phase", "Not enough placement time remains for another listen.")
+	}
+	segment := chooseSegment(r.Turn.Track, r.Turn.Segments)
+	if segment.StartMs < 0 {
+		return RoomSnapshot{}, newError("invalid_phase", "No further segment is available for this track.")
+	}
+	r.Turn.ListenIndex++
+	r.Turn.ListenStatus = ListenPending
+	r.Turn.ListenEndsAt = 0
+	r.Turn.ListenStartedAt = 0
+	r.Turn.CurrentSegment = segment
+	r.Turn.Segments = append(r.Turn.Segments, segment)
+	r.LastActivity = now
+	return r.snapshot(&p.ID, input.HostVerified && p.IsHost), nil
 }

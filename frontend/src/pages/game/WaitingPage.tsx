@@ -7,7 +7,8 @@ import {
   Tag,
   TokenChip,
 } from '../../components/ui';
-import { formatTime, useNow } from '../../components/MysteryPlayer';
+import { formatTime, useServerNow } from '../../components/MysteryPlayer';
+import { HostControls } from '../../components/HostControls';
 import { Timeline } from '../../components/Timeline';
 import { CHALLENGE_MODE_ENABLED } from '../../lib/features';
 import type { RoomSnapshot } from '../../types/game';
@@ -22,13 +23,14 @@ export function WaitingPage({
   phase: 'listen' | 'place';
 }) {
   const { t } = useTranslation(['game', 'common']);
-  const now = useNow(500);
+  const now = useServerNow(snapshot.serverNow, 500);
   const viewer = snapshot.players.find((p) => p.id === viewerId);
   const active = snapshot.players.find((p) => p.id === snapshot.activePlayerId);
   const turn = snapshot.turn;
   if (!viewer || !active || !turn) return null;
 
   const target = snapshot.config.targetCards;
+  const isPendingListen = phase === 'listen' && turn.listenStatus === 'pending';
   const timerRemaining = turn.timerDeadline ? turn.timerDeadline - now : turn.listenEndsAt - now;
   const stageLabel =
     phase === 'listen'
@@ -60,9 +62,13 @@ export function WaitingPage({
             <span className="challenge-timer__sub">{stageLabel}</span>
           </span>
           <span className="challenge-timer__time">
-            {formatTime(turn.timerDeadline ? timerRemaining : Math.max(0, timerRemaining))}
+            {isPendingListen
+              ? '—'
+              : formatTime(turn.timerDeadline ? timerRemaining : Math.max(0, timerRemaining))}
           </span>
         </section>
+
+        {viewer.isHost && <HostControls snapshot={snapshot} viewerId={viewerId} />}
 
         <div className="stack stack--gap-6">
           <span className="timeline-label">

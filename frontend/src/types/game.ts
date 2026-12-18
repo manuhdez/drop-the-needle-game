@@ -10,12 +10,16 @@ export type RoomPhase =
   | 'standings'
   | 'ended';
 
+export type ListenStatus = 'pending' | 'playing' | 'ended';
+
 export interface Track {
   id: string;
   title: string;
   artist: string;
+  album?: string;
   year: number;
-  durationSec: number;
+  durationMs: number;
+  artworkUrl?: string;
 }
 
 export interface TimelineCard {
@@ -34,6 +38,7 @@ export interface GameConfig {
   gameMode: GameMode;
   playlistName: string;
   playlistUrl: string;
+  playlistImageUrl?: string;
   deckSize: number;
 }
 
@@ -55,9 +60,21 @@ export interface TurnChallengeView {
   gapIndex: number;
 }
 
+export interface HostPlaybackView {
+  turnId: string;
+  listenIndex: number;
+  trackUri: string;
+  positionMs: number;
+  durationMs: number;
+  listenStatus: ListenStatus;
+  listenEndsAt: number;
+}
+
 export interface TurnView {
+  id?: string;
   listenIndex: number;
   maxListens: number;
+  listenStatus?: ListenStatus;
   listenEndsAt: number;
   timerDeadline: number | null;
   challengeDeadline?: number | null;
@@ -65,6 +82,7 @@ export interface TurnView {
   placementGap: number | null;
   challenges: TurnChallengeView[];
   declinedPlayerIds: string[];
+  hostPlayback?: HostPlaybackView | null;
 }
 
 export interface RevealView {
@@ -108,6 +126,30 @@ export interface DefaultPlaylist {
   id: string;
   name: string;
   url: string;
+  isDefault?: boolean;
+}
+
+export interface SpotifyStatus {
+  connected: boolean;
+  displayName?: string;
+  product?: string;
+  premium?: boolean;
+  scopesOk?: boolean;
+}
+
+export interface SpotifyPlaybackToken {
+  accessToken: string;
+  expiresAt: number;
+}
+
+export interface PlaylistInspection {
+  id: string;
+  url?: string;
+  name: string;
+  description?: string;
+  imageUrl?: string;
+  totalTracks: number;
+  playableCount: number;
 }
 
 export interface CreateRoomInput {
@@ -153,6 +195,22 @@ export interface SubmitPlacementInput extends RoomActionInput {
 
 export interface ChallengeInput extends RoomActionInput {
   gapIndex: number;
+}
+
+export interface PlaybackInput extends RoomActionInput {
+  turnId: string;
+  listenIndex: number;
+  deviceId?: string;
+}
+
+export interface PlaybackTarget {
+  turnId: string;
+  listenIndex: number;
+  trackUri: string;
+  positionMs: number;
+  durationMs: number;
+  listenStatus: ListenStatus;
+  listenEndsAt: number;
 }
 
 export interface ApiErrorShape {

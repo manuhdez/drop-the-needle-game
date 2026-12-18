@@ -2,9 +2,11 @@ import { Fragment, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { AppHeader, Button, HomeIndicator, ScreenIntro, Tag } from '../../components/ui';
 import { TimelineCard, TimelineGap, TimelineSlot } from '../../components/Timeline';
+import { HostControls } from '../../components/HostControls';
 import { errorMessage } from '../../lib/api';
 import { useSubmitPlacement } from '../../lib/queries';
 import { CHALLENGE_MODE_ENABLED } from '../../lib/features';
+import { useSpotifyPlayer } from '../../spotify/SpotifyPlayerProvider';
 import type { RoomSnapshot } from '../../types/game';
 
 export function PlaceCardPage({
@@ -19,6 +21,7 @@ export function PlaceCardPage({
   const [selectedGap, setSelectedGap] = useState<number | null>(null);
   const [guess, setGuess] = useState('');
   const submitPlacement = useSubmitPlacement();
+  const spotifyPlayer = useSpotifyPlayer();
 
   if (!viewer) return null;
   const cards = viewer.timeline;
@@ -26,6 +29,7 @@ export function PlaceCardPage({
 
   const handleSubmit = () => {
     if (!canSubmit || selectedGap === null) return;
+    void spotifyPlayer.pause();
     submitPlacement.mutate({
       code: snapshot.code,
       playerId: viewerId,
@@ -83,6 +87,8 @@ export function PlaceCardPage({
           />
           <span className="field__hint">{t('place.nameHint')}</span>
         </div>
+
+        {viewer.isHost && <HostControls snapshot={snapshot} viewerId={viewerId} />}
       </main>
 
       <div className="bottom-actions">

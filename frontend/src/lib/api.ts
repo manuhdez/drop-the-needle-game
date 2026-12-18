@@ -7,8 +7,13 @@ import type {
   DefaultPlaylist,
   JoinRoomInput,
   JoinRoomResult,
+  PlaybackInput,
+  PlaybackTarget,
+  PlaylistInspection,
   RoomActionInput,
   RoomSnapshot,
+  SpotifyPlaybackToken,
+  SpotifyStatus,
   SubmitPlacementInput,
 } from '../types/game';
 import i18n from '../i18n';
@@ -19,6 +24,9 @@ const API_BASE = (import.meta.env.VITE_API_BASE_URL?.trim() || '/api').replace(/
 
 /** Use the in-browser mock server instead of the real backend. */
 const USE_MOCK = import.meta.env.VITE_USE_MOCK === 'true';
+
+/** True when the in-browser demo server is active (Spotify playback is unavailable). */
+export const isMockMode = USE_MOCK;
 
 export class ApiError extends Error {
   code: string;
@@ -35,6 +43,7 @@ export { ApiError as MockApiError };
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const response = await fetch(`${API_BASE}${path}`, {
     ...init,
+    credentials: 'include',
     headers: {
       'Content-Type': 'application/json',
       ...(init?.headers ?? {}),
@@ -107,7 +116,35 @@ const httpApi = {
     await post<void>(roomPath(input.code, 'leave'), input);
     return null;
   },
+  getSpotifyStatus: () => request<SpotifyStatus>('/auth/spotify/status'),
+  disconnectSpotify: async () => {
+    await post<void>('/auth/spotify/disconnect', {});
+    return null;
+  },
+  getSpotifyPlaybackToken: () => request<SpotifyPlaybackToken>('/auth/spotify/playback-token'),
+  inspectPlaylist: (playlistUrl: string) =>
+    post<PlaylistInspection>('/spotify/playlists/inspect', { url: playlistUrl }),
+  registerPlaybackDevice: async (input: PlaybackInput) => {
+    await post<void>(roomPath(input.code, 'playback/device'), input);
+    return null;
+  },
+  playTrack: (input: PlaybackInput) =>
+    post<PlaybackTarget>(roomPath(input.code, 'playback/play'), input),
+  pauseTrack: async (input: PlaybackInput) => {
+    await post<void>(roomPath(input.code, 'playback/pause'), input);
+    return null;
+  },
+  playbackStarted: (input: PlaybackInput) =>
+    post<RoomSnapshot>(roomPath(input.code, 'playback-started'), input),
+  playbackFailed: (input: PlaybackInput) =>
+    post<RoomSnapshot>(roomPath(input.code, 'playback-failed'), input),
+  nextListen: (input: RoomActionInput) =>
+    post<RoomSnapshot>(roomPath(input.code, 'next-listen'), input),
 };
+
+export function spotifyLoginUrl(returnTo = '/host'): string {
+  return `${API_BASE}/auth/spotify/login?returnTo=${encodeURIComponent(returnTo)}`;
+}
 
 const mockApi: typeof httpApi = {
   getDefaultPlaylists: () => mockServer.getDefaultPlaylists(),
@@ -130,6 +167,41 @@ const mockApi: typeof httpApi = {
     await mockServer.leaveRoom(input);
     return null;
   },
+  getSpotifyStatus: async () => ({
+    connected: true,
+    displayName: 'Mock host',
+    product: 'premium',
+    premium: true,
+    scopesOk: true,
+  }),
+  disconnectSpotify: async () => null,
+  getSpotifyPlaybackToken: async () => ({ accessToken: 'mock-token', expiresAt: Date.now() + 3600_000 }),
+  inspectPlaylist: async (playlistUrl) => {
+    if (!/spotify\.com\/playlist\/|spotify:playlist:/.test(playlistUrl)) {
+      throw new ApiError('invalid_playlist', 'Paste a public Spotify playlist link to continue.');
+    }
+    return {
+      id: 'mock',
+      url: playlistUrl,
+      name: 'Mock playlist',
+      totalTracks: 26,
+      playableCount: 26,
+    };
+  },
+  registerPlaybackDevice: async () => null,
+  playTrack: async (input) => ({
+    turnId: input.turnId,
+    listenIndex: input.listenIndex,
+    trackUri: 'spotify:track:mock',
+    positionMs: 0,
+    durationMs: 10_000,
+    listenStatus: 'pending',
+    listenEndsAt: 0,
+  }),
+  pauseTrack: async () => null,
+  playbackStarted: (input) => mockServer.getRoom(input.code, input.playerId),
+  playbackFailed: (input) => mockServer.getRoom(input.code, input.playerId),
+  nextListen: (input) => mockServer.nextListen(input),
 };
 
 /**

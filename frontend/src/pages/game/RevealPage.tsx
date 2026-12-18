@@ -110,10 +110,28 @@ export function RevealPage({
 
         <section className={`reveal-card ${isKept ? '' : 'reveal-card--missed'}`}>
           <span className="eyebrow eyebrow--ink">{label}</span>
+          {reveal.track.artworkUrl && (
+            <img
+              src={reveal.track.artworkUrl}
+              alt={reveal.track.album ?? reveal.track.title}
+              style={{
+                width: 148,
+                height: 148,
+                borderRadius: 10,
+                objectFit: 'cover',
+                margin: '4px auto',
+              }}
+            />
+          )}
           <span className="reveal-card__year">{reveal.track.year}</span>
           <span className="reveal-card__title">
             {reveal.track.title} · {reveal.track.artist}
           </span>
+          {reveal.track.album && (
+            <span className="body-sm" style={{ opacity: 0.75 }}>
+              {reveal.track.album}
+            </span>
+          )}
         </section>
 
         <section className="result-panel">
