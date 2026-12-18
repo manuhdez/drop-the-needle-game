@@ -3,7 +3,7 @@ import { AppHeader, Button, HomeIndicator, ScreenIntro, Tag, TokenChip } from '.
 import { PlayerRow } from '../../components/PlayerRow';
 import { errorMessage } from '../../lib/api';
 import { useReadyPlayer } from '../../lib/queries';
-import { CHALLENGE_MODE_ENABLED } from '../../lib/features';
+import { CHALLENGE_MODE_ENABLED, TOKEN_SHOP_ENABLED } from '../../lib/features';
 import type { RoomSnapshot } from '../../types/game';
 
 export function StartingPage({
@@ -75,8 +75,12 @@ export function StartingPage({
             <TokenChip tokens={viewer.tokens} />
             <span className="body-sm" style={{ flex: 1, minWidth: 160 }}>
               {CHALLENGE_MODE_ENABLED
-                ? t('starting.tokenHintChallenge')
-                : t('starting.tokenHint')}
+                ? TOKEN_SHOP_ENABLED
+                  ? t('starting.tokenHintChallenge')
+                  : t('starting.tokenHintChallengeNoShop')
+                : TOKEN_SHOP_ENABLED
+                  ? t('starting.tokenHint')
+                  : t('starting.tokenHintNoShop')}
             </span>
           </div>
         </section>

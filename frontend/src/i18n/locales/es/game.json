@@ -14,6 +14,8 @@
     "yourTokens": "TUS FICHAS",
     "tokenHintChallenge": "Salta una canción, reta a alguien o guarda 3 para comprar una carta.",
     "tokenHint": "Salta una canción o guarda 3 para comprar una carta.",
+    "tokenHintNoShop": "Salta una canción con 1 ficha.",
+    "tokenHintChallengeNoShop": "Salta una canción o reta a alguien.",
     "turnOrder": "ORDEN DE TURNOS",
     "ready": "Listo",
     "gettingReady": "Preparando…",

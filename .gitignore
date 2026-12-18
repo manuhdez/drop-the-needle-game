@@ -4,3 +4,6 @@
 /**/dist/
 /frontend/.env.local
 /frontend/.env.*.local
+
+.env
+/**/.env

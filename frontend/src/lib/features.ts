@@ -7,3 +7,11 @@
  */
 export const CHALLENGE_MODE_ENABLED =
   import.meta.env.VITE_CHALLENGE_MODE_ENABLED === 'true';
+
+/**
+ * Token shop: buy a card for 3 tokens from the standings screen.
+ * Disabled by default; set VITE_TOKEN_SHOP_ENABLED=true to show the shop and
+ * allow the purchase again.
+ */
+export const TOKEN_SHOP_ENABLED =
+  import.meta.env.VITE_TOKEN_SHOP_ENABLED === 'true';

@@ -11,6 +11,7 @@ import {
 import { PlayerRow } from '../../components/PlayerRow';
 import { errorMessage } from '../../lib/api';
 import { useBuyCard, useNextTurn } from '../../lib/queries';
+import { TOKEN_SHOP_ENABLED } from '../../lib/features';
 import type { RoomSnapshot } from '../../types/game';
 
 export function StandingsPage({
@@ -76,7 +77,7 @@ export function StandingsPage({
   const nextUpValue = deckEmpty ? null : nextPlayer?.nickname ?? t('common:nextPlayer');
   const error = nextTurn.isError
     ? nextTurn.error
-    : buyCard.isError
+    : TOKEN_SHOP_ENABLED && buyCard.isError
       ? buyCard.error
       : null;
 
@@ -133,31 +134,33 @@ export function StandingsPage({
           ))}
         </div>
 
-        <section className="panel panel--sage">
-          <span className="eyebrow">{t('standings.tokenShop')}</span>
-          <span className="title-md" style={{ fontSize: 17, lineHeight: '22px' }}>
-            {t('standings.shopTitle')}
-          </span>
-          <p className="body-sm">{t('standings.shopBody')}</p>
-          {boughtCard && (
-            <div className="inline-note inline-note--green">
-              {t('standings.boughtNote', boughtCard)}
-            </div>
-          )}
-          <Button
-            variant="secondary"
-            disabled={
-              !viewer.competing ||
-              viewer.tokens < 3 ||
-              deckEmpty ||
-              buyCard.isPending ||
-              pending
-            }
-            onClick={handleBuy}
-          >
-            {buyCard.isPending ? t('standings.buying') : t('standings.buy')}
-          </Button>
-        </section>
+        {TOKEN_SHOP_ENABLED && (
+          <section className="panel panel--sage">
+            <span className="eyebrow">{t('standings.tokenShop')}</span>
+            <span className="title-md" style={{ fontSize: 17, lineHeight: '22px' }}>
+              {t('standings.shopTitle')}
+            </span>
+            <p className="body-sm">{t('standings.shopBody')}</p>
+            {boughtCard && (
+              <div className="inline-note inline-note--green">
+                {t('standings.boughtNote', boughtCard)}
+              </div>
+            )}
+            <Button
+              variant="secondary"
+              disabled={
+                !viewer.competing ||
+                viewer.tokens < 3 ||
+                deckEmpty ||
+                buyCard.isPending ||
+                pending
+              }
+              onClick={handleBuy}
+            >
+              {buyCard.isPending ? t('standings.buying') : t('standings.buy')}
+            </Button>
+          </section>
+        )}
         {viewer.competing && (
           <div style={{ display: 'flex', justifyContent: 'center' }}>
             <TokenChip tokens={viewer.tokens} />

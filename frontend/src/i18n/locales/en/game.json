@@ -14,6 +14,8 @@
     "yourTokens": "YOUR TOKENS",
     "tokenHintChallenge": "Skip a song, challenge someone, or save 3 to buy a card.",
     "tokenHint": "Skip a song or save 3 to buy a card.",
+    "tokenHintNoShop": "Skip a song with 1 token.",
+    "tokenHintChallengeNoShop": "Skip a song or challenge someone.",
     "turnOrder": "TURN ORDER",
     "ready": "Ready",
     "gettingReady": "Getting ready…",

@@ -1,6 +1,6 @@
 import { BOT_PLAYERS } from './mockData';
 import { TRACKS } from './mockData';
-import { CHALLENGE_MODE_ENABLED } from './features';
+import { CHALLENGE_MODE_ENABLED, TOKEN_SHOP_ENABLED } from './features';
 import {
   ROOM_CODE_ALPHABET,
   type ChallengeInput,
@@ -818,6 +818,7 @@ export async function skipSong(input: RoomActionInput) {
 
 export async function buyCard(input: RoomActionInput): Promise<{ card: TimelineCard; snapshot: RoomSnapshot }> {
   return mutateRoom(input.code, (room) => {
+    if (!TOKEN_SHOP_ENABLED) throw new MockApiError('invalid_phase', 'The token shop is disabled.');
     const player = getPlayerOrThrow(room, input.playerId);
     if (!player.competing) throw new MockApiError('not_competing', 'Only players can buy cards.');
     if (!['listen', 'place', 'challenge', 'standings', 'reveal'].includes(room.phase)) {
