@@ -128,8 +128,10 @@ instructions.md               game rules and screens
    allowlist.
 5. Use a **Spotify Premium** host account and a public test playlist with at least 20
    playable tracks. Prefer regular album tracks rather than compilations.
-6. Use a host browser with Widevine DRM support (latest Chrome or Edge recommended). Keep
-   the host tab open and audible to all players.
+6. Use a host browser that runs the Spotify Web Playback SDK (latest desktop Chrome, Edge,
+   or Safari, or Safari/Brave on iOS). Keep the host tab open and audible to all players.
+   On mobile browsers, tap the page or the "Enable audio" button once so autoplay is
+   unlocked (`activateElement()`); if a browser truly cannot play, the SDK error is shown.
 
 ## Configuration and environment variables
 
@@ -388,7 +390,10 @@ and weaker 10-second clip control.
 - All rooms, sessions, and tokens are in memory. A process restart drops active rooms and
   host Spotify sessions; hosts reconnect and recreate rooms. Plan single-instance or sticky
   routing for v1.
-- Host browsers need Widevine DRM (Chrome/Edge recommended) and the host tab must stay open.
+- The Web Playback SDK handles DRM/playback support itself; the app does not gate on
+  Widevine and surfaces real SDK errors instead. iOS Safari and Brave work with the SDK,
+  but mobile autoplay rules require a user gesture (`activateElement()`, wired to taps and
+  the "Enable audio" button). The host tab must stay open and audible.
 
 ## Testing
 
@@ -419,7 +424,7 @@ Game rules and edge cases are defined in [instructions.md](./instructions.md). S
 requirements:
 
 1. Host signs in with Spotify via Authorization Code + PKCE; tokens stay server-side except
-   the short-lived SDK playback token described above. Setup shows Premium, DRM, and device
+   the short-lived SDK playback token described above. Setup shows Premium and device
    status.
 2. Host creates a room from a public playlist URL/URI/ID. Playlists with fewer than 20
    playable tracks are rejected with a clear message.

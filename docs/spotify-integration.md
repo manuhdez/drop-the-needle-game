@@ -113,8 +113,10 @@ title/artist on starting cards. Fix both as part of this work.
 4. While the app is in Development Mode, add the host's Spotify account to the allowlist.
 5. Use a Spotify **Premium** host account and a public test playlist with at least 20
    playable tracks. Prefer a playlist with real album tracks rather than compilations.
-6. Host browser: latest Chrome/Edge recommended (Widevine DRM support for the Web
-   Playback SDK). Keep the host tab open and audible to all players.
+6. Host browser: latest desktop browser or Safari/Brave on iOS (Web Playback SDK). Keep the
+   host tab open and audible to all players. On mobile browsers, a tap or the "Enable audio"
+   button is needed to unlock autoplay via `activateElement()`; the SDK reports real
+   playback errors on genuinely unsupported browsers.
 
 Production also needs HTTPS, with `/api` and the SPA served from the same origin (reverse
 proxy or static serving configured).
@@ -670,8 +672,8 @@ Update types:
     not known to be non-Premium (`status.premium !== false` and no SDK
     `account_error`), and playlist inspection succeeded with `playableCount >= 20`.
 - Playback readiness:
-  - Show DRM/browser support status and Web Playback SDK device status (“Connect Spotify
-    to check device” / “Device ready” / error message).
+  - Show Web Playback SDK device status (“Connect Spotify to check device” / “Device
+    ready” / error message).
   - The SDK status comes from the shared Spotify player provider (section 7.3), which may
     initialize on this page once connected.
 - Keep existing config controls (target cards, timer, play mode, game mode) and pass the
@@ -697,7 +699,8 @@ Create `frontend/src/lib/spotifyPlayer.ts` and/or
 - Only initialize for a connected host account (not explicitly non-Premium); treat the
   SDK `account_error` event as `spotify_not_premium` when `status.premium` is unknown:
   - Wait for `window.onSpotifyWebPlaybackSDKReady` / `window.Spotify`.
-  - Check EME/DRM availability where possible; surface unsupported-browser errors.
+  - Do not pre-block on Widevine/DRM detection: iOS Safari/Brave work with the SDK without
+    Widevine. Attempt the player and surface errors from the SDK's events instead.
   - Fetch playback token from `/api/auth/spotify/playback-token` in `getOAuthToken`
     callback. Keep token only in memory/closure; refresh via the endpoint when token
     expires (SDK calls `getOAuthToken` again on connect/expiry).
@@ -710,9 +713,9 @@ Create `frontend/src/lib/spotifyPlayer.ts` and/or
       is playing.
     - `player_state_changed` → track playing/paused, current track, position; detect
       actual playback start after play request and errors.
-  - Call `player.activateElement()` from a user gesture (Connect, Start Game, Next Listen,
-    or an “Enable audio” button after refresh). Browser autoplay will otherwise block
-    playback.
+  - Call `player.activateElement()` from user gestures (Connect, Start Game, Next Listen,
+    or an “Enable audio” button) and on taps/keypresses once the player is ready. Browser
+    autoplay will otherwise block playback, especially on mobile Safari/iOS.
   - Disconnect on disconnect/end session/unmount where appropriate.
 - Playback state machine:
   - Watch `snapshot.turn?.hostPlayback` for the host. Key reactions by
@@ -793,7 +796,7 @@ Update both `en` and `es` locales:
   `playlist_too_small`, `spotify_auth_required`, `spotify_not_premium`,
   `spotify_rate_limited`, `spotify_unavailable`, `playback_failed`, `host_only`, etc.).
 - `host.json`: Spotify connect/disconnect/status, Premium requirement, playlist preview,
-  playable count, DRM/device status, errors.
+  playable count, device status, errors.
 - `game.json`: listen pending/playing/ended, next listen, audio enable, playback failure,
   reveal artwork/labels if needed.
 - `lobby.json`: playlist cover/deck info if new labels added.
@@ -868,7 +871,7 @@ Use `httptest.Server` faking Spotify endpoints (`SPOTIFY_ACCOUNTS_BASE_URL` /
 ### Frontend checks
 
 - `npm run typecheck` and `npm run build` in `frontend/`.
-- Manual E2E with a real Premium host account in Chrome/Edge:
+- Manual E2E with a real Premium host account in desktop Chrome and on iOS Safari/Brave:
   1. Connect Spotify → callback returns, status shows display name + Premium; test
      disconnect/reconnect.
   2. Playlist inspect shows real name/cover/playable count; verify `< 20` and invalid/
@@ -921,7 +924,7 @@ Use `httptest.Server` faking Spotify endpoints (`SPOTIFY_ACCOUNTS_BASE_URL` /
        device registration, play/pause proxy, `playback-started`/`playback-failed`,
        `next-listen`, timer start after confirmation, pause on reveal.
 8. [ ] Add Web Playback SDK provider/playback engine at frontend root, token/session
-       handling, device status/DRM/autoplay unlock, segment playback/stop logic.
+       handling, device status/autoplay unlock, segment playback/stop logic.
 9. [ ] Add host-only controls (`Play next listen`, optional forfeit/audio enable) to host
        game views; wire `nextListen`; connect MysteryPlayer state; update reveal/starting/
        lobby pages.
