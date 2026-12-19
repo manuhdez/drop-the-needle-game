@@ -172,7 +172,20 @@ export function HostSetupPage() {
 
   const playlistValid = looksLikePlaylistUrl(playlistUrl);
   const nicknameValid = nickname.trim().length >= 2 && nickname.trim().length <= 16;
-  const spotifyReady = Boolean(status?.connected && status.premium && status.scopesOk);
+  const scopesOk = status?.scopesOk === true;
+  // Spotify stopped returning the subscription tier to development-mode apps,
+  // so premium is tri-state: false = explicitly free, true = confirmed, null =
+  // unknown and left to the playback SDK (account_error vs ready).
+  const premiumMissing =
+    status?.premium === false || spotifyPlayer.error === 'spotify_not_premium';
+  const premiumConfirmed = status?.premium === true || spotifyPlayer.ready;
+  const premiumChecking =
+    Boolean(status?.connected) &&
+    scopesOk &&
+    status?.premium == null &&
+    !premiumMissing &&
+    !premiumConfirmed;
+  const spotifyReady = Boolean(status?.connected && scopesOk && !premiumMissing);
   const playlistReady = Boolean(
     inspected &&
       inspectedUrl === playlistUrl.trim() &&
@@ -268,18 +281,22 @@ export function HostSetupPage() {
             <span className="label-lg">{t('spotifyAccount')}</span>
             <Tag
               color={
-                status?.connected
-                  ? status.premium && status.scopesOk
-                    ? 'green'
-                    : 'outline'
-                  : 'white'
+                !status?.connected
+                  ? 'white'
+                  : premiumMissing || !scopesOk
+                    ? 'outline'
+                    : premiumChecking
+                      ? 'white'
+                      : 'green'
               }
             >
-              {status?.connected
-                ? status.premium && status.scopesOk
-                  ? t('premiumReady')
-                  : t('notPremium')
-                : t('notConnected')}
+              {!status?.connected
+                ? t('notConnected')
+                : premiumMissing || !scopesOk
+                  ? t('notPremium')
+                  : premiumChecking
+                    ? t('premiumChecking')
+                    : t('premiumReady')}
             </Tag>
           </div>
           {statusQuery.isLoading ? (
@@ -289,12 +306,12 @@ export function HostSetupPage() {
               <p className="body-sm">
                 {t('connectedAs', { name: status.displayName ?? 'Spotify' })}
               </p>
-              {!status.premium && (
+              {premiumMissing && (
                 <p className="form-error" role="alert">
                   {t('premiumRequired')}
                 </p>
               )}
-              {status.premium && !status.scopesOk && (
+              {!scopesOk && (
                 <p className="form-error" role="alert">
                   {t('scopesRequired')}
                 </p>
@@ -342,7 +359,7 @@ export function HostSetupPage() {
           </div>
           {isMockMode ? (
             <p className="field__hint">{t('demoPlaybackUnsupported')}</p>
-          ) : !status?.connected || !status.premium || !status.scopesOk ? (
+          ) : !status?.connected || premiumMissing || !scopesOk ? (
             <p className="field__hint">{t('playbackConnectHint')}</p>
           ) : spotifyPlayer.drmSupported === false ? (
             <p className="form-error" role="alert">
@@ -519,7 +536,7 @@ export function HostSetupPage() {
         <p className="helper">
           {!status?.connected
             ? t('connectToHost')
-            : !status.premium
+            : premiumMissing
               ? t('premiumRequired')
               : t('helper')}
         </p>

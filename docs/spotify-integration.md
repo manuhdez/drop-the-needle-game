@@ -107,7 +107,7 @@ title/artist on starting cards. Fix both as part of this work.
    - Production: `https://<your-domain>/api/auth/spotify/callback`
 3. Request these scopes:
    - `streaming`
-   - `user-read-private` (for `/v1/me` product/Premium check)
+   - `user-read-private` (profile access; Spotify removed `product` from `/me` for Development Mode apps in February 2026)
    - `user-read-playback-state`
    - `user-modify-playback-state`
 4. While the app is in Development Mode, add the host's Spotify account to the allowlist.
@@ -202,7 +202,7 @@ Suggested files:
 type Profile struct {
     ID          string
     DisplayName string
-    Product     string // "premium", "free", ...
+    Product     string // "premium", "free", or empty when Spotify omits it
 }
 
 type Track struct {
@@ -266,8 +266,12 @@ type PlaybackService interface { /* Play/Pause via Web API */ }
 - Refresh tokens proactively (e.g. 60 s before expiry) and retry once on a Spotify 401.
 - Client-credentials token for public playlist reads: cached in memory, refreshed before
   expiry / on 401.
-- Call `GET /v1/me` after login to obtain Spotify user ID, display name, and `product`.
-- Premium check: require `product == "premium"`; map failures to `spotify_not_premium`.
+- Call `GET /v1/me` after login to obtain the Spotify user ID and display name.
+- Premium detection is tri-state: Spotify's February 2026 Web API update removed the
+  `product` field from the User object (Development Mode apps no longer receive it), so
+  `product` is often empty. Only reject detection when `product` is present and not
+  `premium`; when it is absent, report `premium: null` and let the Web Playback SDK decide
+  (`account_error` vs `ready`). Map playback 403s to `spotify_not_premium`.
 - Disconnect: delete the server-side session and clear the cookie. (Do not attempt to send
   tokens to clients.)
 
@@ -321,11 +325,11 @@ Register in `backend/internal/http/` (new `spotify.go`; modify `server.go`):
 |---|---|---|---|
 | GET | `/api/auth/spotify/login` | none | Generate state/PKCE, set state cookie, redirect to Spotify |
 | GET | `/api/auth/spotify/callback` | state cookie | Validate state, exchange code, check Premium, create session cookie, redirect to `WEB_ORIGIN + returnTo?spotify=connected` (or `?spotifyError=<code>`) |
-| GET | `/api/auth/spotify/status` | cookie optional | `{ connected, displayName, product, premium, scopesOk }`; 200 with `connected:false` if absent |
+| GET | `/api/auth/spotify/status` | cookie optional | `{ connected, displayName, product, premium, scopesOk }`; `premium` is `null` when Spotify omits `product`; 200 with `connected:false` if absent |
 | POST | `/api/auth/spotify/disconnect` | cookie | Delete session, clear cookie |
 | GET | `/api/auth/spotify/playback-token` | host cookie | Return short-lived `{ accessToken, expiresAt }` for SDK init only |
 | POST | `/api/spotify/playlists/inspect` | none/app token | Body `{ url }`; return `{ id, name, description, imageUrl, totalTracks, playableCount }` or error |
-| POST | `/api/rooms` | host cookie + Premium | Now runs real playlist validation/snapshot; sets host Spotify user binding |
+| POST | `/api/rooms` | host cookie (+ Premium when known) | Runs real playlist validation/snapshot; sets host Spotify user binding |
 
 Security details:
 
@@ -648,8 +652,9 @@ Update types:
     `/api/auth/spotify/login?returnTo=/host` (or popup if chosen; full redirect simpler).
     Before redirect, save form draft (nickname/playlist/config) in sessionStorage so it is
     restored after callback.
-  - Connected: show display name, Premium badge (`status.premium`), Disconnect button,
-    and error state if not Premium.
+  - Connected: show display name, Premium badge (`status.premium`, with a neutral
+    "Checking Premium…" state when it is `null`), Disconnect button, and error state if
+    the SDK reports `account_error`.
   - Parse callback query params `spotify=connected` / `spotifyError=<code>` on mount, show
     localized errors, clean the query string from the URL.
 - Playlist input:
@@ -657,8 +662,9 @@ Update types:
   - Show loading indicator, then real playlist name, cover image, playable count.
   - Show clear errors for invalid URL, not found, private, `< 20` playable tracks, rate
     limit/offline.
-  - Disable Create Room unless: nickname valid, Spotify connected + Premium (status), and
-    playlist inspection succeeded with `playableCount >= 20`.
+  - Disable Create Room unless: nickname valid, Spotify connected with required scopes and
+    not known to be non-Premium (`status.premium !== false` and no SDK
+    `account_error`), and playlist inspection succeeded with `playableCount >= 20`.
 - Playback readiness:
   - Show DRM/browser support status and Web Playback SDK device status (“Connect Spotify
     to check device” / “Device ready” / error message).
@@ -684,7 +690,8 @@ Create `frontend/src/lib/spotifyPlayer.ts` and/or
 
 - Mount provider at the root (e.g. wrap `<App />` in `main.tsx`) so route/page changes and
   host player/DJ layout changes never recreate the SDK player or interrupt audio.
-- Only initialize for a connected Premium host account:
+- Only initialize for a connected host account (not explicitly non-Premium); treat the
+  SDK `account_error` event as `spotify_not_premium` when `status.premium` is unknown:
   - Wait for `window.onSpotifyWebPlaybackSDKReady` / `window.Spotify`.
   - Check EME/DRM availability where possible; surface unsupported-browser errors.
   - Fetch playback token from `/api/auth/spotify/playback-token` in `getOAuthToken`
@@ -828,7 +835,8 @@ Use `httptest.Server` faking Spotify endpoints (`SPOTIFY_ACCOUNTS_BASE_URL` /
   - PKCE challenge/verifier correctness.
   - State/cookie validation: mismatch, missing, expired, replay rejected.
   - Code exchange success/failure; token refresh; 401 retry; refresh failure.
-  - Premium vs non-premium `/v1/me` handling.
+  - Premium vs non-premium `/v1/me` handling, including `/me` responses without `product`
+    (premium reported as `null` and room creation allowed).
   - Status endpoint shape never includes tokens.
 - Playlist:
   - URL parser: web URL with `si`, locale prefix, URI, raw invalid input.

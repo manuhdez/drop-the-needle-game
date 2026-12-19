@@ -85,8 +85,11 @@ function failureMessage(payload: unknown, fallback: string): string {
 export function SpotifyPlayerProvider({ children }: { children: ReactNode }) {
   const statusQuery = useSpotifyStatus();
   const status = statusQuery.data;
+  // Spotify no longer reports the subscription tier to development-mode apps,
+  // so connect the SDK unless the API explicitly says the account is free. The
+  // SDK's account_error event is then the source of truth.
   const shouldConnect = Boolean(
-    !isMockMode && status?.connected && status.premium && status.scopesOk,
+    !isMockMode && status?.connected && status.scopesOk && status.premium !== false,
   );
   const [deviceId, setDeviceId] = useState<string | null>(null);
   const [ready, setReady] = useState(false);
@@ -174,7 +177,12 @@ export function SpotifyPlayerProvider({ children }: { children: ReactNode }) {
         };
         player.addListener('initialization_error', handleFailure);
         player.addListener('authentication_error', handleFailure);
-        player.addListener('account_error', handleFailure);
+        // The SDK emits account_error when the account cannot play protected
+        // content, which is the authoritative non-Premium signal.
+        player.addListener('account_error', () => {
+          setError('spotify_not_premium');
+          setErrorVersion((value) => value + 1);
+        });
         player.addListener('playback_error', handleFailure);
         player
           .connect()

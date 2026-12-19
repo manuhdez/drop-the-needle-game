@@ -82,8 +82,22 @@ type Status struct {
 	Connected   bool   `json:"connected"`
 	DisplayName string `json:"displayName,omitempty"`
 	Product     string `json:"product,omitempty"`
-	Premium     bool   `json:"premium,omitempty"`
-	ScopesOK    bool   `json:"scopesOk,omitempty"`
+	// Premium is nil when Spotify does not report the account product, which
+	// is the case for development-mode apps since the February 2026 Web API
+	// update. Clients fall back to the Web Playback SDK in that case.
+	Premium  *bool `json:"premium"`
+	ScopesOK bool  `json:"scopesOk,omitempty"`
+}
+
+// Premium reports the subscription state when Spotify still returns the
+// product field. It returns nil when the product is unknown.
+func (p Profile) Premium() *bool {
+	product := strings.TrimSpace(p.Product)
+	if product == "" {
+		return nil
+	}
+	value := strings.EqualFold(product, "premium")
+	return &value
 }
 
 type PlaybackToken struct {
@@ -362,7 +376,7 @@ func (s *Service) Status(sid string) Status {
 		Connected:   true,
 		DisplayName: session.Profile.DisplayName,
 		Product:     session.Profile.Product,
-		Premium:     strings.EqualFold(session.Profile.Product, "premium"),
+		Premium:     session.Profile.Premium(),
 		ScopesOK:    s.hasRequiredScopes(session.Scopes),
 	}
 }

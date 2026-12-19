@@ -40,6 +40,10 @@ func newFakeSpotify(t *testing.T) *fakeSpotify {
 				_, _ = w.Write([]byte(`{"access_token":"free-token","refresh_token":"free-refresh","expires_in":3600,"scope":"streaming user-read-private user-read-playback-state user-modify-playback-state"}`))
 				return
 			}
+			if r.Form.Get("code") == "unknown-code" {
+				_, _ = w.Write([]byte(`{"access_token":"unknown-token","refresh_token":"unknown-refresh","expires_in":3600,"scope":"streaming user-read-private user-read-playback-state user-modify-playback-state"}`))
+				return
+			}
 			_, _ = w.Write([]byte(`{"access_token":"host-token","refresh_token":"refresh-token","expires_in":3600,"scope":"streaming user-read-private user-read-playback-state user-modify-playback-state"}`))
 		case "refresh_token":
 			if r.Form.Get("refresh_token") == "free-refresh" {
@@ -59,6 +63,10 @@ func newFakeSpotify(t *testing.T) *fakeSpotify {
 		case "Bearer free-token":
 			w.Header().Set("Content-Type", "application/json")
 			_, _ = w.Write([]byte(`{"id":"free-user","display_name":"Free User","product":"free"}`))
+		case "Bearer unknown-token":
+			// Development-mode apps no longer receive the product field.
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"id":"unknown-user","display_name":"Unknown User"}`))
 		default:
 			http.Error(w, "unauthorized", http.StatusUnauthorized)
 		}
@@ -284,6 +292,31 @@ func TestCreateRequiresSpotifyAndPremium(t *testing.T) {
 	if apiErr.Code != "spotify_auth_required" {
 		t.Fatalf("expected spotify_auth_required, got %q", apiErr.Code)
 	}
+}
+
+func TestUnknownPremiumAllowsPlaybackAndCreate(t *testing.T) {
+	e, _ := newTestStack(t)
+	cookie := loginHostWithCode(t, e, "/host", "unknown-code")
+
+	statusRec := requestJSONCookie(t, e, http.MethodGet, "/api/auth/spotify/status", nil, cookie)
+	if statusRec.Code != http.StatusOK {
+		t.Fatalf("status: expected 200, got %d", statusRec.Code)
+	}
+	var status spotify.Status
+	_ = json.Unmarshal(statusRec.Body.Bytes(), &status)
+	if !status.Connected || status.Premium != nil || status.Product != "" {
+		t.Fatalf("expected connected status with unknown premium, got %+v", status)
+	}
+	if !strings.Contains(statusRec.Body.String(), `"premium":null`) {
+		t.Fatalf("expected explicit null premium in JSON, got %s", statusRec.Body.String())
+	}
+
+	tokenRec := requestJSONCookie(t, e, http.MethodGet, "/api/auth/spotify/playback-token", nil, cookie)
+	if tokenRec.Code != http.StatusOK {
+		t.Fatalf("playback-token with unknown premium: expected 200, got %d: %s", tokenRec.Code, tokenRec.Body.String())
+	}
+
+	createTestRoom(t, e, cookie)
 }
 
 func TestCreateJoinAndGetRoom(t *testing.T) {
@@ -664,7 +697,7 @@ func TestSpotifyStatusTokensAndDisconnect(t *testing.T) {
 		t.Fatalf("status leaked tokens: %s", statusRecBody)
 	}
 	_ = json.Unmarshal(statusRec.Body.Bytes(), &status)
-	if !status.Connected || !status.Premium || !status.ScopesOK || status.DisplayName != "Host User" {
+	if !status.Connected || status.Premium == nil || !*status.Premium || !status.ScopesOK || status.DisplayName != "Host User" {
 		t.Fatalf("unexpected status: %+v", status)
 	}
 
@@ -690,7 +723,7 @@ func TestSpotifyStatusTokensAndDisconnect(t *testing.T) {
 	freeStatusRec := requestJSONCookie(t, e, http.MethodGet, "/api/auth/spotify/status", nil, freeCookie)
 	var freeStatus spotify.Status
 	_ = json.Unmarshal(freeStatusRec.Body.Bytes(), &freeStatus)
-	if !freeStatus.Connected || freeStatus.Premium {
+	if !freeStatus.Connected || freeStatus.Premium == nil || *freeStatus.Premium {
 		t.Fatalf("expected connected non-premium status, got %+v", freeStatus)
 	}
 	freeTokenRec := requestJSONCookie(t, e, http.MethodGet, "/api/auth/spotify/playback-token", nil, freeCookie)

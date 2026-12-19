@@ -254,7 +254,9 @@ func (s *Server) spotifyPlaybackToken(c echo.Context) error {
 	if err != nil {
 		return writeGameError(c, err)
 	}
-	if !strings.EqualFold(session.Profile.Product, "premium") {
+	// Spotify omits the product field for development-mode apps, so only reject
+	// accounts that explicitly report a non-Premium subscription.
+	if premium := session.Profile.Premium(); premium != nil && !*premium {
 		return writeGameError(c, game.NewError("spotify_not_premium", "Spotify Premium is required for playback."))
 	}
 	token, err := s.spotify.PlaybackToken(sid)
@@ -286,7 +288,9 @@ func (s *Server) createRoom(c echo.Context) error {
 	if err != nil {
 		return writeGameError(c, err)
 	}
-	if !strings.EqualFold(session.Profile.Product, "premium") {
+	// Spotify omits the product field for development-mode apps, so only reject
+	// accounts that explicitly report a non-Premium subscription.
+	if premium := session.Profile.Premium(); premium != nil && !*premium {
 		return writeGameError(c, game.NewError("spotify_not_premium", "Spotify Premium is required to host."))
 	}
 	var input game.CreateRoomInput

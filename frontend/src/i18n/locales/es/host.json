@@ -8,6 +8,7 @@
   "spotifyAccount": "Cuenta de Spotify",
   "premiumReady": "Premium · Lista",
   "notPremium": "Requiere Premium",
+  "premiumChecking": "Comprobando Premium…",
   "notConnected": "Sin conectar",
   "checkingSpotify": "Comprobando tu conexión con Spotify…",
   "connectedAs": "Conectado como {{name}}",

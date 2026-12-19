@@ -133,7 +133,8 @@ export interface SpotifyStatus {
   connected: boolean;
   displayName?: string;
   product?: string;
-  premium?: boolean;
+  /** `null` means Spotify did not report the subscription tier; use the SDK. */
+  premium?: boolean | null;
   scopesOk?: boolean;
 }
 

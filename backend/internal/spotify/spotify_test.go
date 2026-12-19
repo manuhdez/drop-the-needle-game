@@ -644,6 +644,10 @@ func TestOAuthCallbackSessionAndReplayProtection(t *testing.T) {
 			mu.Lock()
 			id, name, product := profileID, profileName, profileProduct
 			mu.Unlock()
+			if product == "" {
+				_, _ = fmt.Fprintf(w, `{"id":%q,"display_name":%q}`, id, name)
+				return
+			}
 			_, _ = fmt.Fprintf(w, `{"id":%q,"display_name":%q,"product":%q}`, id, name, product)
 		default:
 			http.NotFound(w, r)
@@ -692,7 +696,7 @@ func TestOAuthCallbackSessionAndReplayProtection(t *testing.T) {
 	}
 
 	status := svc.Status(session.ID)
-	if !status.Connected || !status.Premium || !status.ScopesOK || status.DisplayName != "Host User" {
+	if !status.Connected || status.Premium == nil || !*status.Premium || !status.ScopesOK || status.DisplayName != "Host User" {
 		t.Fatalf("unexpected status: %+v", status)
 	}
 	statusJSON, _ := json.Marshal(status)
@@ -737,8 +741,29 @@ func TestOAuthCallbackSessionAndReplayProtection(t *testing.T) {
 		t.Fatalf("non-premium callback error: %v", err)
 	}
 	freeStatus := svc.Status(freeSession.ID)
-	if !freeStatus.Connected || freeStatus.Premium || freeStatus.Product != "free" {
+	if !freeStatus.Connected || freeStatus.Premium == nil || *freeStatus.Premium || freeStatus.Product != "free" {
 		t.Fatalf("unexpected non-premium status: %+v", freeStatus)
+	}
+
+	// Development-mode apps no longer receive the product field. The status
+	// must report premium as unknown instead of treating the account as free.
+	mu.Lock()
+	profileID = "unknown-user"
+	profileName = "Unknown User"
+	profileProduct = ""
+	mu.Unlock()
+	_, stateUnknown := svc.LoginURL("/host")
+	unknownSession, _, err := svc.Callback(context.Background(), "auth-code", stateUnknown)
+	if err != nil {
+		t.Fatalf("unknown-product callback error: %v", err)
+	}
+	unknownStatus := svc.Status(unknownSession.ID)
+	if !unknownStatus.Connected || unknownStatus.Premium != nil || unknownStatus.Product != "" {
+		t.Fatalf("unexpected unknown-product status: %+v", unknownStatus)
+	}
+	unknownJSON, _ := json.Marshal(unknownStatus)
+	if !strings.Contains(string(unknownJSON), `"premium":null`) {
+		t.Fatalf("expected explicit null premium in status JSON, got %s", unknownJSON)
 	}
 
 	// Failed token exchange returns auth-required.

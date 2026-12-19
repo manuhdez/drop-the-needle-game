@@ -121,7 +121,7 @@ instructions.md               game rules and screens
    - Production: `https://<your-domain>/api/auth/spotify/callback`
 3. Request these scopes:
    - `streaming`
-   - `user-read-private` (for `/v1/me` product/Premium check)
+   - `user-read-private` (profile access; Spotify omits `product` from `/me` for Development Mode apps since February 2026)
    - `user-read-playback-state`
    - `user-modify-playback-state`
 4. While the app is in Spotify Development Mode, add the host's Spotify account to the
@@ -238,11 +238,11 @@ cookie and verify that the authenticated Spotify user matches the room host.
 | GET | `/playlists/defaults` | none | Default playlist metadata from `DEFAULT_PLAYLIST_URL` |
 | GET | `/auth/spotify/login?returnTo=/host` | none | Generate state/PKCE, set state cookie, redirect to Spotify |
 | GET | `/auth/spotify/callback` | state cookie | Validate state, exchange code, read `/v1/me`, set session cookie, redirect to `WEB_ORIGIN + returnTo?spotify=connected` or `?spotifyError=<code>` |
-| GET | `/auth/spotify/status` | cookie optional | `{ connected, displayName, product, premium, scopesOk }`; 200 with `connected:false` if absent |
+| GET | `/auth/spotify/status` | cookie optional | `{ connected, displayName, product, premium, scopesOk }`; `premium` is `null` when Spotify omits `product`; 200 with `connected:false` if absent |
 | POST | `/auth/spotify/disconnect` | cookie | Delete server session and clear cookie |
-| GET | `/auth/spotify/playback-token` | Premium host cookie | Short-lived `{ accessToken, expiresAt }` used only by the host SDK in memory |
+| GET | `/auth/spotify/playback-token` | host cookie (rejected only if explicitly non-Premium) | Short-lived `{ accessToken, expiresAt }` used only by the host SDK in memory |
 | POST | `/spotify/playlists/inspect` | none | Body `{ url }`; returns playlist metadata/count (no track URIs) |
-| POST | `/rooms` | Premium host cookie | Validate playlist, snapshot tracks server-side, create room |
+| POST | `/rooms` | host cookie (rejected only if explicitly non-Premium) | Validate playlist, snapshot tracks server-side, create room |
 | POST | `/rooms/:code/join` | none | Join room with `{ nickname }` |
 | GET | `/rooms/:code?viewerId=...` | optional | Full sanitized room snapshot; `hostPlayback` only for verified host |
 | POST | `/rooms/:code/start` | host cookie | Start game and deal starting cards |
@@ -453,7 +453,10 @@ requirements:
 2. **Spotify Premium is required for the host**, with the `streaming`,
    `user-read-private`, `user-read-playback-state`, and `user-modify-playback-state` scopes.
    Non-Premium accounts can connect so setup can explain the requirement, but cannot create
-   rooms or play audio.
+   rooms or play audio. Because Spotify's February 2026 Web API update removed the
+   `product` field from `/me` for Development Mode apps, the backend reports `premium:
+   null` when the tier is unknown, and the Web Playback SDK's `account_error` event is used
+   as the authoritative non-Premium signal.
 3. **The host device can see the current track.** The host SDK needs the track URI and the
    playing track may appear in Spotify/OS media controls. The UI stays anonymised; DJ-only
    mode is available for groups wanting a neutral DJ.
