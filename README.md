@@ -162,12 +162,14 @@ Rules:
   Secure` so a frontend hosted on a different origin can send them; local HTTP
   development keeps `SameSite=Lax`.
 - Never put `SPOTIFY_CLIENT_SECRET` or tokens in frontend `VITE_*` variables.
-- For split deployments (for example Vercel frontend + Render backend), set
-  `VITE_API_BASE_URL` to the absolute backend URL including `/api` and set `WEB_ORIGIN` to
-  the exact frontend origin (no trailing slash). The backend enables credentialed CORS
-  and an `Origin` check on mutating requests for that origin only. Third-party cookie
-  blocking in some browsers can still prevent cross-origin login; a same-origin proxy
-  avoids that caveat.
+- For split deployments (for example Vercel frontend + Render backend), prefer proxying
+  `/api` on the frontend origin (see Deployment) and setting `VITE_API_BASE_URL=/api`, so
+  the session cookie is first-party. Avoiding the proxy and pointing
+  `VITE_API_BASE_URL` at the absolute backend URL only works where third-party cookies
+  are allowed; iOS Safari (ITP) and Brave block them, making login appear to do nothing.
+  When calling the backend directly, also set `WEB_ORIGIN` to the exact frontend origin
+  (no trailing slash); the backend enables credentialed CORS and an `Origin` check on
+  mutating requests for that origin only.
 - If the frontend and API share an origin (Vite `/api` proxy or reverse proxy), no CORS
   setup is needed beyond keeping `WEB_ORIGIN` correct.
 - The server logs a clear warning at startup when `SPOTIFY_CLIENT_ID` or
@@ -367,16 +369,19 @@ and weaker 10-second clip control.
 
 - Serve the SPA and API from the same origin over HTTPS (reverse proxy or static serving),
   or deploy them separately.
-- Split-origin deployments (e.g. Vercel frontend + Render backend): set the frontend
-  `VITE_API_BASE_URL=https://<backend-domain>/api` at build time and set backend
-  `WEB_ORIGIN=https://<frontend-domain>` exactly (no trailing slash). Cookies use
-  `SameSite=None; Secure` when `COOKIE_SECURE=true`; the backend allows credentialed CORS
-  and rejects mutating requests from other origins. Note that browsers with third-party
-  cookie blocking may still reject cross-origin session cookies; proxy `/api` on the
-  frontend origin if that occurs.
-- Set `SPOTIFY_REDIRECT_URI=https://<backend-domain>/api/auth/spotify/callback` (matching the
-  Developer Dashboard character-for-character), `WEB_ORIGIN=https://<frontend-domain>`, and
-  `COOKIE_SECURE=true`.
+- Vercel frontend + Render backend (current setup): `frontend/vercel.json` proxies
+  `/api/:path*` to `https://drop-the-needle-game.onrender.com/api/:path*` and rewrites
+  everything else to `/index.html` for client-side routing. Set the frontend
+  `VITE_API_BASE_URL=/api` at build time and redeploy after changing it.
+- With the proxy, the OAuth callback is served on the frontend origin so the session
+  cookie is first-party (required on iOS Safari and Brave, which block third-party
+  cookies). Set `SPOTIFY_REDIRECT_URI=https://<frontend-domain>/api/auth/spotify/callback`
+  and register that exact URI in the Spotify Developer Dashboard, alongside the local
+  `http://localhost:5173/api/auth/spotify/callback`. Keep `WEB_ORIGIN=https://<frontend-domain>`
+  and `COOKIE_SECURE=true` on the backend.
+- If you skip the proxy and point `VITE_API_BASE_URL` directly at the backend
+  (`https://<backend-domain>/api`), login works only in browsers that allow third-party
+  cookies; the backend's credentialed CORS and origin guard cover that mode.
 - Set `SPOTIFY_CLIENT_ID` and `SPOTIFY_CLIENT_SECRET` on the backend only.
 - Spotify Development Mode limits authorized users (hosts only are affected) to 25;
   production requires an extended quota review.

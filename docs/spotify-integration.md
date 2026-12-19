@@ -143,6 +143,10 @@ Rules:
 - `SPOTIFY_REDIRECT_URI` must match the Developer Dashboard character-for-character.
 - In production set `COOKIE_SECURE=true` and HTTPS `SPOTIFY_REDIRECT_URI`.
 - Never put `SPOTIFY_CLIENT_SECRET` or tokens in frontend `VITE_*` variables.
+- Prefer serving the SPA and API from one origin (reverse proxy, or `frontend/vercel.json`
+  proxying `/api` to the backend). The OAuth callback must then use the frontend origin so
+  the session cookie is first-party: iOS Safari (ITP) and Brave block third-party cookies,
+  which makes cross-origin login silently lose the session.
 - If the frontend and API are ever different origins, configure Echo CORS with explicit
   allowed origin(s) and credentials; otherwise the Vite `/api` proxy keeps things same-origin.
 - Fail clearly at startup or on status requests if required Spotify env vars are missing.
