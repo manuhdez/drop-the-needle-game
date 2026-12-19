@@ -15,7 +15,6 @@ interface SpotifyPlayerContextValue {
   ready: boolean;
   deviceId: string | null;
   error: string | null;
-  drmSupported: boolean | null;
   /** Increments whenever the SDK reports a playback/auth/init error. */
   errorVersion: number;
   activate: () => void;
@@ -26,7 +25,6 @@ const SpotifyPlayerContext = createContext<SpotifyPlayerContextValue>({
   ready: false,
   deviceId: null,
   error: null,
-  drmSupported: null,
   errorVersion: 0,
   activate: () => undefined,
   pause: async () => undefined,
@@ -34,26 +32,6 @@ const SpotifyPlayerContext = createContext<SpotifyPlayerContextValue>({
 
 export function useSpotifyPlayer() {
   return useContext(SpotifyPlayerContext);
-}
-
-async function detectDrmSupport(): Promise<boolean> {
-  if (
-    typeof navigator === 'undefined' ||
-    typeof navigator.requestMediaKeySystemAccess !== 'function'
-  ) {
-    return false;
-  }
-  try {
-    await navigator.requestMediaKeySystemAccess('com.widevine.alpha', [
-      {
-        initDataTypes: ['cenc'],
-        audioCapabilities: [{ contentType: 'audio/mp4; codecs="mp4a.40.2"' }],
-      },
-    ]);
-    return true;
-  } catch {
-    return false;
-  }
 }
 
 function errorCode(error: unknown): string {
@@ -100,37 +78,13 @@ export function SpotifyPlayerProvider({ children }: { children: ReactNode }) {
     setError(code);
     setErrorVersion((value) => value + 1);
   }, []);
-  const [drmSupported, setDrmSupported] = useState<boolean | null>(() =>
-    isMockMode ? true : null,
-  );
   const playerRef = useRef<SpotifyPlayer | null>(null);
-
-  useEffect(() => {
-    if (isMockMode) {
-      setDrmSupported(true);
-      return;
-    }
-    let active = true;
-    void detectDrmSupport().then((supported) => {
-      if (active) setDrmSupported(supported);
-    });
-    return () => {
-      active = false;
-    };
-  }, []);
 
   useEffect(() => {
     if (!shouldConnect) {
       setReady(false);
       setDeviceId(null);
       setError(null);
-      return;
-    }
-    if (drmSupported === null) return;
-    if (!drmSupported) {
-      setReady(false);
-      setDeviceId(null);
-      setError('browser_unsupported');
       return;
     }
 
@@ -219,7 +173,25 @@ export function SpotifyPlayerProvider({ children }: { children: ReactNode }) {
       setReady(false);
       setDeviceId(null);
     };
-  }, [shouldConnect, drmSupported, reportError]);
+  }, [shouldConnect, reportError]);
+
+  // Mobile browsers restrict autoplay when playback is started by a server
+  // command. Spotify recommends unlocking the player's audio element during a
+  // user gesture; catch any tap/keypress while the player is ready.
+  useEffect(() => {
+    if (!ready) return;
+    const unlock = () => {
+      playerRef.current?.activateElement().catch(() => undefined);
+    };
+    window.addEventListener('pointerdown', unlock, { capture: true });
+    window.addEventListener('touchstart', unlock, { capture: true, passive: true });
+    window.addEventListener('keydown', unlock, { capture: true });
+    return () => {
+      window.removeEventListener('pointerdown', unlock, { capture: true });
+      window.removeEventListener('touchstart', unlock, { capture: true });
+      window.removeEventListener('keydown', unlock, { capture: true });
+    };
+  }, [ready]);
 
   const activate = useCallback(() => {
     playerRef.current?.activateElement().catch(() => undefined);
@@ -234,8 +206,8 @@ export function SpotifyPlayerProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const value = useMemo<SpotifyPlayerContextValue>(
-    () => ({ ready, deviceId, error, drmSupported, errorVersion, activate, pause }),
-    [ready, deviceId, error, drmSupported, errorVersion, activate, pause],
+    () => ({ ready, deviceId, error, errorVersion, activate, pause }),
+    [ready, deviceId, error, errorVersion, activate, pause],
   );
 
   return (

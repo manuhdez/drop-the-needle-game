@@ -35,7 +35,6 @@
   "not_premium": "Hace falta Spotify Premium.",
   "playback_unavailable": "La reproducción de Spotify no está disponible. Revisa tu navegador e inténtalo de nuevo.",
   "sdk_unavailable": "No se cargó el reproductor de Spotify. Revisa tu conexión y recarga.",
-  "browser_unsupported": "Este navegador no es compatible con la reproducción de Spotify. Usa Chrome o Edge.",
   "internal_error": "Algo salió mal. Inténtalo de nuevo.",
   "invalid_request": "Petición no válida. Revisa el formulario e inténtalo de nuevo.",
   "forbidden_origin": "Esta petición se ha bloqueado por motivos de seguridad."

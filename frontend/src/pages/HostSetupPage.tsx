@@ -347,8 +347,6 @@ export function HostSetupPage() {
               <Tag color="outline">{t('demoMode')}</Tag>
             ) : !status?.connected ? (
               <Tag color="white">{t('deviceNeedsSpotify')}</Tag>
-            ) : spotifyPlayer.drmSupported === false ? (
-              <Tag color="outline">{t('deviceUnsupported')}</Tag>
             ) : spotifyPlayer.error ? (
               <Tag color="outline">{t('deviceError')}</Tag>
             ) : spotifyPlayer.ready && spotifyPlayer.deviceId ? (
@@ -361,10 +359,6 @@ export function HostSetupPage() {
             <p className="field__hint">{t('demoPlaybackUnsupported')}</p>
           ) : !status?.connected || premiumMissing || !scopesOk ? (
             <p className="field__hint">{t('playbackConnectHint')}</p>
-          ) : spotifyPlayer.drmSupported === false ? (
-            <p className="form-error" role="alert">
-              {t('browserUnsupported')}
-            </p>
           ) : (
             <>
               {spotifyPlayer.error && (
